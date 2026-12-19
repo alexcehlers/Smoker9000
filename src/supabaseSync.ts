@@ -4,10 +4,10 @@ import { mergeBackupPayloads } from './syncMerge';
 import type { ActiveCook, ArchivedCook, SmokerCalibration } from './types';
 
 export const SUPABASE_URL =
-  import.meta.env.VITE_SUPABASE_URL || 'https://zklayfbbonodlepxapdm.supabase.co';
+  import.meta.env.VITE_SUPABASE_URL || 'https://pwvububrckapongxfint.supabase.co';
 export const SUPABASE_PUBLISHABLE_KEY =
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-  'sb_publishable_sN1yetPvoymqUdjZZsL9dg_UOmfULt-';
+  'sb_publishable_ML4l6UWISXYl89Xo2XLHBQ_2GZ4ymFh';
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {

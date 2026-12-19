@@ -13,7 +13,7 @@ jobs:
       - name: Ping Supabase REST endpoint
         run: |
           STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-            -H "apikey: sb_publishable_sN1yetPvoymqUdjZZsL9dg_UOmfULt-" \
-            "https://zklayfbbonodlepxapdm.supabase.co/rest/v1/")
+            -H "apikey: sb_publishable_ML4l6UWISXYl89Xo2XLHBQ_2GZ4ymFh" \
+            "https://pwvububrckapongxfint.supabase.co/rest/v1/")
           echo "Supabase health ping HTTP status: $STATUS"
           test "$STATUS" -ge 200 -a "$STATUS" -lt 500
