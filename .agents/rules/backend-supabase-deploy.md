@@ -19,4 +19,4 @@ description: Apply when editing Supabase client sync, auth, SQL migrations, RLS 
 - **GitHub Pages & workflows (`.github/workflows/`):**
   - `deploy.yml` runs `npm ci`, `npm test`, `npm run build`, and deploys `dist/` to GitHub Pages on push to `main`.
   - `supabase-keepalive.yml` pings `/rest/v1/` every 3 days to prevent free-tier pausing.
-  - Never trigger pushes, workflow runs, or manual `gh-pages` deploys without explicit user approval.
+  - Committing and running `git push` to `main` is allowed automatically after `npx.cmd tsc -b --noEmit`, `npm.cmd test`, and `npm.cmd run build` all pass. Keep explicit approval required for Supabase schema/RLS/DDL migrations, destructive `cook_archive` changes, manual `gh-pages` pushes, and workflow changes.

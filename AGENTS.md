@@ -16,8 +16,9 @@ Prepend Node PATH when needed: `$env:PATH = "C:\Program Files\nodejs;$env:PATH"`
 - **Typecheck:** `npx.cmd tsc -b --noEmit`
 - **Targeted test (preferred after edits):** `npx.cmd vitest run src/thermodynamics.test.ts` or `npx.cmd vitest run src/syncMerge.test.ts`
 - **Full test suite (before handoff):** `npm.cmd test`
+- **Build:** `npm.cmd run build`
 - **Context export:** `npm.cmd run context:sync`
-- **Deploy Guard:** NEVER run `git push`, `gh workflow run`, manual `gh-pages` pushes, or Supabase DDL/migrations without explicit user approval.
+- **Deploy Guard:** Committing and running `git push` to `main` (triggering GitHub Pages via `.github/workflows/deploy.yml`) is allowed automatically **after** `npx.cmd tsc -b --noEmit`, `npm.cmd test`, and `npm.cmd run build` all pass. NEVER run unapproved Supabase schema/RLS/DDL migrations, destructive `cook_archive` changes, or manual `gh-pages` pushes without explicit user approval.
 
 ## Context & Token Discipline
 - **Search -> Outline -> Target:** Search for symbols first and read only needed line ranges—never dump whole files.
