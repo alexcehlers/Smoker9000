@@ -1,0 +1,30 @@
+# Dependencies & lockfiles
+node_modules/
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# Build & export outputs
+.expo/
+.next/
+dist/
+web-build/
+out/
+coverage/
+*.tsbuildinfo
+
+# Local caches & hosting state
+.cache/
+.netlify/
+
+# Logs, local media & backups
+*.log
+*.mp4
+*.mov
+*.zip
+*.bak
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
