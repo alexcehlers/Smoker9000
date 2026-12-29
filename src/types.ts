@@ -4,12 +4,20 @@ export type MeatCut =
   | 'full_packer'
   | 'flat_only'
   | 'plate_ribs'
+  | 'rib_roast'
+  | 'picanha'
+  | 'beef_tenderloin'
+  | 'tri_tip'
+  | 'thick_steak'
+  | 'chuck_roast'
   | 'shoulder_butt'
   | 'st_louis'
   | 'baby_back'
   | 'whole_turkey'
   | 'spatchcock'
   | 'whole_chicken';
+
+export type BeefDoneness = 'rare' | 'medium_rare' | 'medium' | 'medium_well';
 
 export type CutAttribute =
   | 'prime'
@@ -58,6 +66,9 @@ export interface CookConfig {
   thicknessIn?: number;
   startTempF?: number;
   surfacePrep?: SurfacePrep;
+  doneness?: BeefDoneness;
+  reverseSear?: boolean;
+  searMinutes?: number;
 }
 
 export interface CookPreset {
@@ -131,7 +142,7 @@ export interface ArchivedCook {
   observedDiffusivityRatio: number;
 }
 
-export type CookStage = 'bark' | 'stall' | 'push' | 'rest' | 'complete';
+export type CookStage = 'bark' | 'stall' | 'push' | 'rest' | 'sear' | 'complete';
 
 export interface CurvePoint {
   timestamp: number;
@@ -149,8 +160,11 @@ export interface CookPrediction {
   nextStageTargetAt: number;
   nextStageTargetTempF: number;
   projectedPullAt: number;
+  projectedSearAt?: number;
   projectedCompletionAt: number;
   carryoverEstimateF: number;
+  searPulseF?: number;
+  donenessTargetFinalF?: number;
   estimatedPeakTempF: number;
   barkEndAt: number;
   stallEndAt: number;

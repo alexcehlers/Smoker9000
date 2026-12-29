@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
-import { ATTRIBUTES_BY_CATEGORY, CUT_PROFILES } from '../thermodynamics';
+import { ATTRIBUTE_LABELS, ATTRIBUTES_BY_CATEGORY, CUT_PROFILES } from '../thermodynamics';
 import type { ArchivedCook } from '../types';
 
 interface CookArchiveProps {
@@ -23,7 +23,11 @@ function formatClock(ms: number): string {
 
 function getAttributeLabel(cook: ArchivedCook): string {
   const options = ATTRIBUTES_BY_CATEGORY[cook.config.category]?.options ?? [];
-  return options.find((o) => o.value === cook.config.attribute)?.label ?? cook.config.attribute;
+  return (
+    options.find((o) => o.value === cook.config.attribute)?.label ??
+    ATTRIBUTE_LABELS[cook.config.attribute] ??
+    cook.config.attribute
+  );
 }
 
 export const CookArchive: React.FC<CookArchiveProps> = ({

@@ -8,7 +8,11 @@ import {
   computeLocalBoilingPointF,
   computeRecentRiseRateFPerHr,
   computeRecommendedPullTempF,
+  computeSearPulseF,
+  estimateCarryoverF,
   estimateCutThicknessIn,
+  getDonenessTargetFinalF,
+  isNonCollagenBeefCut,
   isStallActive,
   predictCook,
   previewConfigPrediction,
@@ -646,5 +650,198 @@ describe('thermodynamics engine', () => {
       }),
     };
     expect(isStallActive(poultryCook, predictCook(poultryCook, nowMs))).toBe(false);
+  });
+
+  it('hydrates and predicts all 6 new large beef cuts with realistic smoke times', () => {
+    const startMs = 1_700_000_000_000;
+    const newCuts = [
+      'rib_roast',
+      'picanha',
+      'beef_tenderloin',
+      'tri_tip',
+      'thick_steak',
+      'chuck_roast',
+    ] as const;
+
+    for (const cut of newCuts) {
+      const profile = CUT_PROFILES[cut];
+      expect(profile).toBeDefined();
+      const targetPullTempF = computeRecommendedPullTempF(cut, 0);
+      const pred = previewConfigPrediction(
+        makeBaseConfig({
+          category: 'beef',
+          cut,
+          attribute: 'choice',
+          wrapStrategy: profile.defaultWrap,
+          weightLb: profile.defaultWeightLb,
+          pitTempF: profile.defaultPitTempF,
+          restMinutes: profile.defaultRestMinutes,
+          targetPullTempF,
+        }),
+        DEFAULT_CALIBRATION,
+        startMs
+      );
+      const hours = (pred.projectedPullAt - startMs) / 3_600_000;
+      expect(hours).toBeGreaterThan(0.5);
+      expect(hours).toBeLessThan(16);
+      expect(pred.projectedCompletionAt).toBeGreaterThan(pred.projectedPullAt);
+    }
+  });
+
+  it('estimates higher carryover for rib_roast than thick_steak at the same pit temp', () => {
+    for (const pitTempF of [225, 250]) {
+      const ribCfg = makeBaseConfig({
+        cut: 'rib_roast',
+        wrapStrategy: 'bare',
+        weightLb: 9.0,
+        pitTempF,
+        targetPullTempF: 120,
+      });
+      const steakCfg = makeBaseConfig({
+        cut: 'thick_steak',
+        wrapStrategy: 'bare',
+        weightLb: 2.2,
+        pitTempF,
+        targetPullTempF: 120,
+      });
+      expect(estimateCarryoverF(ribCfg, pitTempF, 'bare')).toBeGreaterThan(
+        estimateCarryoverF(steakCfg, pitTempF, 'bare')
+      );
+    }
+  });
+
+  it('computes doneness + reverse-sear pull temp deduction invariant to altitude', () => {
+    expect(getDonenessTargetFinalF('rib_roast', 'rare')).toBe(125);
+    expect(getDonenessTargetFinalF('rib_roast', 'medium_rare')).toBe(132);
+    expect(getDonenessTargetFinalF('beef_tenderloin', 'medium_rare')).toBe(130);
+    expect(getDonenessTargetFinalF('rib_roast', 'medium')).toBe(140);
+    expect(getDonenessTargetFinalF('rib_roast', 'medium_well')).toBe(150);
+
+    const ribPulse = computeSearPulseF('rib_roast', 5.2, true);
+    const triTipPulse = computeSearPulseF('tri_tip', 2.2, true);
+    const steakPulse = computeSearPulseF('thick_steak', 2.0, true);
+    expect(ribPulse).toBeGreaterThanOrEqual(2);
+    expect(ribPulse).toBeLessThanOrEqual(4);
+    expect(triTipPulse).toBeGreaterThanOrEqual(4);
+    expect(triTipPulse).toBeLessThanOrEqual(6);
+    expect(steakPulse).toBeGreaterThanOrEqual(4);
+    expect(steakPulse).toBeLessThanOrEqual(6);
+    expect(computeSearPulseF('rib_roast', 5.2, false)).toBe(0);
+
+    // Reverse sear enabled deducts sear pulse => strictly lower pull temp
+    const pullWithSear = computeRecommendedPullTempF('thick_steak', 0, {
+      doneness: 'medium_rare',
+      reverseSear: true,
+    });
+    const pullNoSear = computeRecommendedPullTempF('thick_steak', 0, {
+      doneness: 'medium_rare',
+      reverseSear: false,
+    });
+    expect(pullWithSear).toBeLessThan(pullNoSear);
+    expect(pullWithSear).toBeGreaterThanOrEqual(105);
+
+    // Non-collagen beef pull temp is never depressed by altitude boiling lapse
+    expect(
+      computeRecommendedPullTempF('rib_roast', 5400, { doneness: 'medium_rare', reverseSear: true })
+    ).toBe(
+      computeRecommendedPullTempF('rib_roast', 0, { doneness: 'medium_rare', reverseSear: true })
+    );
+  });
+
+  it('distinguishes projectedSearAt and projectedCompletionAt on reverse-sear beef cuts', () => {
+    const startMs = 1_700_000_000_000;
+    const withSear = previewConfigPrediction(
+      makeBaseConfig({
+        cut: 'rib_roast',
+        wrapStrategy: 'bare',
+        weightLb: 9.0,
+        pitTempF: 250,
+        restMinutes: 35,
+        doneness: 'medium_rare',
+        reverseSear: true,
+        searMinutes: 10,
+        targetPullTempF: 121,
+      }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+    expect(withSear.projectedSearAt).toBe(withSear.projectedPullAt + 35 * 60_000);
+    expect(withSear.projectedCompletionAt).toBe(withSear.projectedSearAt! + 10 * 60_000);
+    expect(withSear.searPulseF).toBeGreaterThanOrEqual(2);
+    expect(withSear.donenessTargetFinalF).toBe(132);
+
+    const withoutSear = previewConfigPrediction(
+      makeBaseConfig({
+        cut: 'rib_roast',
+        wrapStrategy: 'bare',
+        weightLb: 9.0,
+        pitTempF: 250,
+        restMinutes: 35,
+        doneness: 'medium_rare',
+        reverseSear: false,
+        searMinutes: 10,
+        targetPullTempF: 123,
+      }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+    expect(withoutSear.projectedSearAt).toBeUndefined();
+    expect(withoutSear.projectedCompletionAt).toBe(withoutSear.projectedPullAt + 35 * 60_000);
+    expect(withoutSear.searPulseF).toBe(0);
+  });
+
+  it('keeps stall inactive and tender window null on non-collagen beef, active on chuck_roast', () => {
+    const startMs = 1_700_000_000_000;
+    const nowMs = startMs + 2 * 3_600_000;
+
+    for (const cut of ['rib_roast', 'picanha', 'beef_tenderloin', 'tri_tip', 'thick_steak'] as const) {
+      expect(isNonCollagenBeefCut(cut)).toBe(true);
+      expect(computeCollagenTenderWindow(cut, 5400)).toBeNull();
+      const cook: ActiveCook = {
+        id: `roast-${cut}`,
+        config: makeBaseConfig({
+          cut,
+          wrapStrategy: 'bare',
+          weightLb: CUT_PROFILES[cut].defaultWeightLb,
+          pitTempF: CUT_PROFILES[cut].defaultPitTempF,
+          restMinutes: CUT_PROFILES[cut].defaultRestMinutes,
+          targetPullTempF: 155,
+          environment: { altitudeFt: 5400, humidityPct: 25, windMph: 5, ambientTempF: 60 },
+        }),
+        startedAt: startMs,
+        probes: [{ id: 'probe-1', name: 'Probe 1', color: '#FFFFFF', isPrimary: true }],
+        trackingMode: 'primary',
+        logs: [
+          { id: 'l1', timestamp: nowMs - 60 * 60_000, probeId: 'probe-1', tempF: 149 },
+          { id: 'l2', timestamp: nowMs, probeId: 'probe-1', tempF: 150 },
+        ],
+        pitEvents: [{ timestamp: startMs, pitTempF: CUT_PROFILES[cut].defaultPitTempF }],
+        calibrationSnapshot: DEFAULT_CALIBRATION,
+      };
+      const pred = predictCook(cook, nowMs);
+      expect(isStallActive(cook, pred)).toBe(false);
+      expect(pred.collagenTenderWindow).toBeNull();
+      expect(pred.boilingPointWarning).toBeNull();
+    }
+
+    expect(isNonCollagenBeefCut('chuck_roast')).toBe(false);
+    const chuckWindow5400 = computeCollagenTenderWindow('chuck_roast', 5400);
+    expect(chuckWindow5400).not.toBeNull();
+    expect(chuckWindow5400!.peakTenderF).toBeLessThan(203);
+
+    const chuckWarn = previewConfigPrediction(
+      makeBaseConfig({
+        cut: 'chuck_roast',
+        wrapStrategy: 'foil',
+        weightLb: 4.0,
+        pitTempF: 250,
+        restMinutes: 45,
+        targetPullTempF: 201,
+        environment: { altitudeFt: 5400, humidityPct: 30, windMph: 5, ambientTempF: 55 },
+      }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+    expect(chuckWarn.boilingPointWarning).not.toBeNull();
   });
 });

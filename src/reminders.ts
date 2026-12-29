@@ -1,4 +1,4 @@
-import { CUT_PROFILES } from './thermodynamics';
+import { CUT_PROFILES, isNonCollagenBeefCut, resolveReverseSear } from './thermodynamics';
 import type { ActiveCook, CookConfig, CookPrediction } from './types';
 
 export type TimelineMode = 'start_now' | 'serve_at';
@@ -78,10 +78,15 @@ export function buildCookTimeline(
 ): CookTimeline {
   const nowMs = options.nowMs ?? Date.now();
   const preheatMinutes = Math.max(0, Math.round(options.preheatMinutes ?? 20));
-  const reverseSearMinutes = Math.max(0, Math.round(options.reverseSearMinutes ?? 0));
+  const resolvedSear = resolveReverseSear(config);
+  const reverseSearMinutes = Math.max(
+    0,
+    Math.round(options.reverseSearMinutes ?? (resolvedSear.enabled ? resolvedSear.searMinutes : 0))
+  );
   const preheatMsDelta = preheatMinutes * 60_000;
   const restMs = Math.max(0, config.restMinutes) * 60_000;
   const searMs = reverseSearMinutes * 60_000;
+  const nonCollagenBeef = isNonCollagenBeefCut(config.cut);
 
   const curveStartMs = prediction.projectedCurve[0]?.timestamp ?? nowMs;
   const cookDurationMs = Math.max(60_000, prediction.projectedPullAt - curveStartMs);
@@ -128,7 +133,7 @@ export function buildCookTimeline(
   ];
 
   // Optional Wrap / Crisp Skin checkpoint
-  if (config.wrapStrategy !== 'bare') {
+  if (!nonCollagenBeef && config.wrapStrategy !== 'bare') {
     const wrapPoint = prediction.projectedCurve.find((pt) => pt.tempF >= config.wrapTriggerTempF);
     const wrapOffsetMs = wrapPoint
       ? Math.max(60_000, Math.min(cookDurationMs - 60_000, wrapPoint.timestamp - curveStartMs))
@@ -161,16 +166,23 @@ export function buildCookTimeline(
       kind: 'rest',
       label: 'Rest / Hold',
       timestampMs: pullMs,
-      detail: `${config.restMinutes}m hold • Est peak ~${Math.round(prediction.estimatedPeakTempF)}°F`,
+      detail:
+        reverseSearMinutes > 0
+          ? `${config.restMinutes}m rest before sear • Post-rest ~${Math.round(config.targetPullTempF + prediction.carryoverEstimateF)}°F`
+          : `${config.restMinutes}m hold • Est peak ~${Math.round(prediction.estimatedPeakTempF)}°F`,
     });
   }
 
   if (reverseSearMinutes > 0) {
+    const pulseSuffix =
+      prediction.searPulseF && prediction.searPulseF > 0
+        ? ` (+${prediction.searPulseF.toFixed(1)}°F pulse)`
+        : '';
     milestones.push({
       kind: 'reverse_sear',
       label: 'Reverse Sear',
       timestampMs: searStartMs,
-      detail: `${reverseSearMinutes}m high-heat finish`,
+      detail: `${reverseSearMinutes}m high-heat sear${pulseSuffix} • Final ~${Math.round(prediction.estimatedPeakTempF)}°F`,
     });
   }
 
@@ -178,7 +190,9 @@ export function buildCookTimeline(
     kind: 'serve',
     label: 'Serve',
     timestampMs: serveMs,
-    detail: 'Ready to slice & serve',
+    detail: nonCollagenBeef
+      ? `Final ~${Math.round(prediction.estimatedPeakTempF)}°F • Ready to slice & serve`
+      : 'Ready to slice & serve',
   });
 
   return {
@@ -219,9 +233,15 @@ export function formatShareableTimelineText(
   }
 
   if (prediction) {
-    lines.push(
-      `Target Pull: ${config.targetPullTempF}°F (Peak ~${Math.round(prediction.estimatedPeakTempF)}°F) | Serve: ${formatTimelineStamp(timeline.serveMs, refMs)}`
-    );
+    if (timeline.reverseSearMinutes > 0) {
+      lines.push(
+        `Target Pull: ${config.targetPullTempF}°F | Final Target: ~${Math.round(prediction.estimatedPeakTempF)}°F (${timeline.reverseSearMinutes}m sear) | Serve: ${formatTimelineStamp(timeline.serveMs, refMs)}`
+      );
+    } else {
+      lines.push(
+        `Target Pull: ${config.targetPullTempF}°F (Peak ~${Math.round(prediction.estimatedPeakTempF)}°F) | Serve: ${formatTimelineStamp(timeline.serveMs, refMs)}`
+      );
+    }
   }
 
   return lines.join('\n');
@@ -279,15 +299,19 @@ export function generateCookIcs(cook: ActiveCook, prediction: CookPrediction): s
   const serveStart = formatIcsUtc(prediction.projectedCompletionAt);
   const serveEnd = formatIcsUtc(prediction.projectedCompletionAt + 30 * 60_000);
 
+  const { enabled: searOn, searMinutes } = resolveReverseSear(cook.config);
+  const restSearLabel = searOn
+    ? `${cook.config.restMinutes} min rest + ${searMinutes} min sear`
+    : `${cook.config.restMinutes} min`;
   const summaryPull = `PULL FROM PIT: ${cutLabel} (${cook.config.targetPullTempF}°F)`;
   const descPull =
     `Smoker9000 Alert\\nCut: ${cutLabel} (${cook.config.weightLb} lb)\\n` +
-    `Target Pull Temp: ${cook.config.targetPullTempF}°F (Est Peak w/ Carryover: ${Math.round(prediction.estimatedPeakTempF)}°F)\\n` +
-    `Rest Period: ${cook.config.restMinutes} min -> Ready to Serve ~${formatClockTime(prediction.projectedCompletionAt)}`;
+    `Target Pull Temp: ${cook.config.targetPullTempF}°F (Est Final: ${Math.round(prediction.estimatedPeakTempF)}°F)\\n` +
+    `Rest Period: ${restSearLabel} -> Ready to Serve ~${formatClockTime(prediction.projectedCompletionAt)}`;
 
   const summaryServe = `READY TO SERVE: ${cutLabel}`;
   const descServe =
-    `Smoker9000 Completion\\nRest complete (${cook.config.restMinutes} min). Time to slice & serve!`;
+    `Smoker9000 Completion\\n${searOn ? `Rest (${cook.config.restMinutes} min) + Reverse Sear (${searMinutes} min)` : `Rest complete (${cook.config.restMinutes} min)`}. Time to slice & serve!`;
 
   const lines = [
     'BEGIN:VCALENDAR',
@@ -359,10 +383,14 @@ export function buildGoogleCalendarUrl(
       ? `Pull ${cutLabel} from Pit (${cook.config.targetPullTempF}°F)`
       : `Serve ${cutLabel} (Rest Complete)`;
 
+  const { enabled: searOn, searMinutes } = resolveReverseSear(cook.config);
+  const restSearText = searOn
+    ? `${cook.config.restMinutes} min + ${searMinutes}m sear`
+    : `${cook.config.restMinutes} min`;
   const details =
     kind === 'pull'
-      ? `Smoker9000 Telemetry\nCut: ${cutLabel} (${cook.config.weightLb} lb)\nTarget Pull: ${cook.config.targetPullTempF}°F\nCarryover Est: +${prediction.carryoverEstimateF.toFixed(1)}°F\nRest: ${cook.config.restMinutes} min (Serve ~${formatClockTime(prediction.projectedCompletionAt)})`
-      : `Smoker9000 Telemetry\n${cutLabel} (${cook.config.weightLb} lb) rest complete after ${cook.config.restMinutes} min. Ready to slice & serve!`;
+      ? `Smoker9000 Telemetry\nCut: ${cutLabel} (${cook.config.weightLb} lb)\nTarget Pull: ${cook.config.targetPullTempF}°F\nCarryover Est: +${prediction.carryoverEstimateF.toFixed(1)}°F\nRest: ${restSearText} (Serve ~${formatClockTime(prediction.projectedCompletionAt)})`
+      : `Smoker9000 Telemetry\n${cutLabel} (${cook.config.weightLb} lb) ready after ${restSearText}. Ready to slice & serve!`;
 
   const params = new URLSearchParams({
     action: 'TEMPLATE',
@@ -379,10 +407,14 @@ export async function shareOrCopyCookReminder(
   prediction: CookPrediction
 ): Promise<'shared' | 'copied'> {
   const cutLabel = CUT_PROFILES[cook.config.cut].label;
+  const { enabled: searOn, searMinutes } = resolveReverseSear(cook.config);
+  const restSearNote = searOn
+    ? `${cook.config.restMinutes}m rest + ${searMinutes}m sear`
+    : `${cook.config.restMinutes}m rest`;
   const text =
     `🔥 ${cutLabel} (${cook.config.weightLb} lb)\n` +
     `• Pull from Pit: ${formatClockTime(prediction.projectedPullAt)} at ${cook.config.targetPullTempF}°F\n` +
-    `• Ready to Serve: ${formatClockTime(prediction.projectedCompletionAt)} (${cook.config.restMinutes}m rest, est peak ${Math.round(prediction.estimatedPeakTempF)}°F)`;
+    `• Ready to Serve: ${formatClockTime(prediction.projectedCompletionAt)} (${restSearNote}, est final ${Math.round(prediction.estimatedPeakTempF)}°F)`;
 
   if (typeof navigator !== 'undefined' && navigator.share) {
     try {

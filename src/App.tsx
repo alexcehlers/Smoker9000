@@ -28,7 +28,7 @@ import {
   subscribeAuthState,
   syncWithSupabase,
 } from './supabaseSync';
-import { predictCook } from './thermodynamics';
+import { predictCook, resolveReverseSear } from './thermodynamics';
 import type {
   ActiveCook,
   ArchivedCook,
@@ -429,6 +429,7 @@ export const App: React.FC = () => {
       : activeCook.config.targetPullTempF;
     const durationHours = Math.max(0.1, (finishedAt - activeCook.startedAt) / 3_600_000);
 
+    const { enabled: searOn, searMinutes } = resolveReverseSear(activeCook.config);
     const archived: ArchivedCook = {
       id: activeCook.id,
       startedAt: activeCook.startedAt,
@@ -440,7 +441,7 @@ export const App: React.FC = () => {
       pitEvents: activeCook.pitEvents,
       actualWrap: activeCook.actualWrap,
       finalPullTempF,
-      projectedServeAt: finishedAt + activeCook.config.restMinutes * 60_000,
+      projectedServeAt: finishedAt + (activeCook.config.restMinutes + (searOn ? searMinutes : 0)) * 60_000,
       restMinutes: activeCook.config.restMinutes,
       carryoverEstimateF: prediction.carryoverEstimateF,
       notes: notes.trim(),

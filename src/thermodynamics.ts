@@ -1,6 +1,7 @@
 import { DEFAULT_CALIBRATION } from './storage';
 import type {
   ActiveCook,
+  BeefDoneness,
   CollagenTenderWindow,
   CookConfig,
   CookPrediction,
@@ -39,8 +40,11 @@ export interface CutProfile {
   baseK: number; // °F/min per °F gradient at reference weight/thickness before env/convection
   stallIntensity: number; // 0..1.4 evaporative moisture coefficient
   defaultRestMinutes: number;
+  defaultSearMinutes?: number;
+  defaultReverseSear?: boolean;
   carryoverFactor: number;
   defaultWrap: WrapStrategy;
+  supportedAttributes?: CutAttribute[];
 }
 
 export const CUT_PROFILES: Record<MeatCut, CutProfile> = {
@@ -109,6 +113,154 @@ export const CUT_PROFILES: Record<MeatCut, CutProfile> = {
     defaultRestMinutes: 45,
     carryoverFactor: 0.04,
     defaultWrap: 'bare',
+  },
+  rib_roast: {
+    cut: 'rib_roast',
+    category: 'beef',
+    label: 'RIB ROAST / PRIME RIB',
+    shortLabel: 'RIB ROAST',
+    archetype: 'cylinder',
+    defaultWeightLb: 9.0,
+    refWeightLb: 9.0,
+    refThicknessIn: 5.2,
+    thicknessExponent: 0.33,
+    boneShieldingFactor: 0.91,
+    defaultBoneIn: false,
+    defaultPitTempF: 250,
+    seaLevelPullTempF: 121,
+    isCollagenHeavy: false,
+    geometryFactor: 0.95,
+    baseK: 0.0036,
+    stallIntensity: 0.16,
+    defaultRestMinutes: 35,
+    defaultSearMinutes: 10,
+    defaultReverseSear: true,
+    carryoverFactor: 0.072,
+    defaultWrap: 'bare',
+    supportedAttributes: ['prime', 'choice', 'select', 'bone_in', 'boneless', 'dry_rub'],
+  },
+  picanha: {
+    cut: 'picanha',
+    category: 'beef',
+    label: 'PICANHA',
+    shortLabel: 'PICANHA',
+    archetype: 'slab',
+    defaultWeightLb: 4.0,
+    refWeightLb: 4.0,
+    refThicknessIn: 2.6,
+    thicknessExponent: 0.28,
+    boneShieldingFactor: 1.0,
+    defaultBoneIn: false,
+    defaultPitTempF: 225,
+    seaLevelPullTempF: 123,
+    isCollagenHeavy: false,
+    geometryFactor: 1.28,
+    baseK: 0.0044,
+    stallIntensity: 0.16,
+    defaultRestMinutes: 20,
+    defaultSearMinutes: 6,
+    defaultReverseSear: true,
+    carryoverFactor: 0.048,
+    defaultWrap: 'bare',
+    supportedAttributes: ['prime', 'choice', 'select', 'dry_rub'],
+  },
+  beef_tenderloin: {
+    cut: 'beef_tenderloin',
+    category: 'beef',
+    label: 'BEEF TENDERLOIN',
+    shortLabel: 'TENDERLOIN',
+    archetype: 'cylinder',
+    defaultWeightLb: 3.5,
+    refWeightLb: 3.5,
+    refThicknessIn: 3.0,
+    thicknessExponent: 0.30,
+    boneShieldingFactor: 1.0,
+    defaultBoneIn: false,
+    defaultPitTempF: 225,
+    seaLevelPullTempF: 121,
+    isCollagenHeavy: false,
+    geometryFactor: 1.45,
+    baseK: 0.0050,
+    stallIntensity: 0.14,
+    defaultRestMinutes: 15,
+    defaultSearMinutes: 6,
+    defaultReverseSear: true,
+    carryoverFactor: 0.046,
+    defaultWrap: 'bare',
+    supportedAttributes: ['prime', 'choice', 'select', 'dry_rub'],
+  },
+  tri_tip: {
+    cut: 'tri_tip',
+    category: 'beef',
+    label: 'TRI-TIP',
+    shortLabel: 'TRI-TIP',
+    archetype: 'slab',
+    defaultWeightLb: 3.0,
+    refWeightLb: 3.0,
+    refThicknessIn: 2.2,
+    thicknessExponent: 0.27,
+    boneShieldingFactor: 1.0,
+    defaultBoneIn: false,
+    defaultPitTempF: 225,
+    seaLevelPullTempF: 123,
+    isCollagenHeavy: false,
+    geometryFactor: 1.42,
+    baseK: 0.0048,
+    stallIntensity: 0.15,
+    defaultRestMinutes: 15,
+    defaultSearMinutes: 5,
+    defaultReverseSear: true,
+    carryoverFactor: 0.042,
+    defaultWrap: 'bare',
+    supportedAttributes: ['prime', 'choice', 'select', 'dry_rub'],
+  },
+  thick_steak: {
+    cut: 'thick_steak',
+    category: 'beef',
+    label: 'THICK STEAK / TOMAHAWK',
+    shortLabel: 'THICK STEAK',
+    archetype: 'slab',
+    defaultWeightLb: 2.2,
+    refWeightLb: 2.2,
+    refThicknessIn: 2.0,
+    thicknessExponent: 0.26,
+    boneShieldingFactor: 0.94,
+    defaultBoneIn: false,
+    defaultPitTempF: 225,
+    seaLevelPullTempF: 123,
+    isCollagenHeavy: false,
+    geometryFactor: 1.65,
+    baseK: 0.0054,
+    stallIntensity: 0.12,
+    defaultRestMinutes: 10,
+    defaultSearMinutes: 4,
+    defaultReverseSear: true,
+    carryoverFactor: 0.034,
+    defaultWrap: 'bare',
+    supportedAttributes: ['prime', 'choice', 'select', 'bone_in', 'boneless', 'dry_rub'],
+  },
+  chuck_roast: {
+    cut: 'chuck_roast',
+    category: 'beef',
+    label: 'CHUCK ROAST',
+    shortLabel: 'CHUCK ROAST',
+    archetype: 'compact',
+    defaultWeightLb: 4.0,
+    refWeightLb: 4.0,
+    refThicknessIn: 3.2,
+    thicknessExponent: 0.32,
+    boneShieldingFactor: 1.0,
+    defaultBoneIn: false,
+    defaultPitTempF: 250,
+    seaLevelPullTempF: 203,
+    isCollagenHeavy: true,
+    geometryFactor: 1.12,
+    baseK: 0.0044,
+    stallIntensity: 1.15,
+    defaultRestMinutes: 45,
+    carryoverFactor: 0.045,
+    defaultWrap: 'foil',
+    supportedAttributes: ['prime', 'choice', 'select', 'dry_rub'],
   },
   shoulder_butt: {
     cut: 'shoulder_butt',
@@ -245,10 +397,117 @@ export const CUT_PROFILES: Record<MeatCut, CutProfile> = {
 };
 
 export const CUTS_BY_CATEGORY: Record<MeatCategory, MeatCut[]> = {
-  beef: ['full_packer', 'flat_only', 'plate_ribs'],
+  beef: [
+    'full_packer',
+    'flat_only',
+    'plate_ribs',
+    'chuck_roast',
+    'rib_roast',
+    'picanha',
+    'beef_tenderloin',
+    'tri_tip',
+    'thick_steak',
+  ],
   pork: ['shoulder_butt', 'st_louis', 'baby_back'],
   poultry: ['whole_turkey', 'spatchcock', 'whole_chicken'],
 };
+
+export const ATTRIBUTE_LABELS: Record<CutAttribute, string> = {
+  prime: 'PRIME / HIGH FAT',
+  choice: 'CHOICE / MED FAT',
+  select: 'SELECT / LEAN',
+  bone_in: 'BONE-IN',
+  boneless: 'BONELESS',
+  wet_brined: 'WET BRINED',
+  dry_rub: 'DRY RUB',
+};
+
+export const DONENESS_FINAL_TEMPS_F: Record<BeefDoneness, number> = {
+  rare: 125,
+  medium_rare: 132,
+  medium: 140,
+  medium_well: 150,
+};
+
+export function getAttributeOptionsForCut(cut: MeatCut): {
+  title: string;
+  options: { value: CutAttribute; label: string }[];
+} {
+  const profile = CUT_PROFILES[cut];
+  if (profile.supportedAttributes && profile.supportedAttributes.length > 0) {
+    return {
+      title: profile.category === 'beef' ? 'USDA GRADE & PREP' : ATTRIBUTES_BY_CATEGORY[profile.category].title,
+      options: profile.supportedAttributes.map((value) => ({
+        value,
+        label: ATTRIBUTE_LABELS[value],
+      })),
+    };
+  }
+  return ATTRIBUTES_BY_CATEGORY[profile.category];
+}
+
+export function isNonCollagenBeefCut(cut: MeatCut): boolean {
+  const profile = CUT_PROFILES[cut];
+  return profile.category === 'beef' && !profile.isCollagenHeavy;
+}
+
+export function getDonenessTargetFinalF(cut: MeatCut, doneness?: BeefDoneness): number {
+  const d = doneness ?? 'medium_rare';
+  if (cut === 'beef_tenderloin' && d === 'medium_rare') {
+    return 130;
+  }
+  return DONENESS_FINAL_TEMPS_F[d];
+}
+
+export function resolveReverseSear(config: CookConfig): { enabled: boolean; searMinutes: number } {
+  const profile = CUT_PROFILES[config.cut];
+  if (isNonCollagenBeefCut(config.cut)) {
+    const enabled = config.reverseSear ?? (profile.defaultReverseSear ?? true);
+    const searMinutes = enabled
+      ? Math.max(0, Math.round(config.searMinutes ?? profile.defaultSearMinutes ?? 5))
+      : 0;
+    return { enabled: enabled && searMinutes > 0, searMinutes };
+  }
+  const enabled = Boolean(config.reverseSear) && (config.searMinutes ?? 0) > 0;
+  return {
+    enabled,
+    searMinutes: enabled ? Math.max(0, Math.round(config.searMinutes ?? 0)) : 0,
+  };
+}
+
+/**
+ * Estimates additional internal temperature pulse (°F) during high-heat reverse sear.
+ * Thicker roasts absorb less core pulse (+2–4°F); thinner steaks/tri-tip absorb more (+4–6°F).
+ */
+export function computeSearPulseF(
+  cut: MeatCut,
+  thicknessIn?: number,
+  reverseSear?: boolean
+): number {
+  if (!isNonCollagenBeefCut(cut) || reverseSear === false) return 0;
+  const L = thicknessIn ?? CUT_PROFILES[cut].refThicknessIn;
+  const raw = 6.9 - 0.85 * L;
+  return Math.round(Math.max(2, Math.min(6, raw)) * 10) / 10;
+}
+
+export interface RecommendedPullOptions {
+  doneness?: BeefDoneness;
+  reverseSear?: boolean;
+  pitTempF?: number;
+  weightLb?: number;
+  thicknessIn?: number;
+  wrapStrategy?: WrapStrategy;
+}
+
+export interface DonenessBreakdown {
+  doneness: BeefDoneness;
+  finalTargetF: number;
+  carryoverEstimateF: number;
+  searPulseF: number;
+  recommendedPullTempF: number;
+  reverseSearEnabled: boolean;
+  searMinutes: number;
+}
 
 export const ATTRIBUTES_BY_CATEGORY: Record<
   MeatCategory,
@@ -457,10 +716,52 @@ export function computeCollagenTenderWindow(
  * At higher elevations (lower boiling point), collagen-heavy cuts are pulled slightly lower
  * (e.g. 203°F at sea level -> 199°F at ~5,200 ft) so free water does not flash-boil out
  * of muscle fibers before gelatinization completes.
+ * For non-collagen beef roasts/steaks, deducts estimated carryover and optional reverse-sear
+ * pulse from the chosen doneness target and ignores altitude boiling lapse.
  */
-export function computeRecommendedPullTempF(cut: MeatCut, altitudeFt: number): number {
+export function computeRecommendedPullTempF(
+  cut: MeatCut,
+  altitudeFt: number,
+  options?: RecommendedPullOptions
+): number {
   const profile = CUT_PROFILES[cut];
   const boilF = computeLocalBoilingPointF(altitudeFt);
+
+  if (isNonCollagenBeefCut(cut)) {
+    const finalTargetF = getDonenessTargetFinalF(cut, options?.doneness);
+    const effectiveReverseSear = options?.reverseSear ?? (profile.defaultReverseSear ?? true);
+    const pitTempF = options?.pitTempF ?? profile.defaultPitTempF;
+    const weightLb = options?.weightLb ?? profile.defaultWeightLb;
+    const thicknessIn = options?.thicknessIn ?? estimateCutThicknessIn(cut, weightLb);
+    const wrapStrategy = options?.wrapStrategy ?? profile.defaultWrap;
+    const searPulseF = computeSearPulseF(cut, thicknessIn, effectiveReverseSear);
+
+    const syntheticBase: CookConfig = {
+      category: 'beef',
+      cut,
+      attribute: 'choice',
+      wrapStrategy,
+      weightLb,
+      pitTempF,
+      startingTempF: 38,
+      restMinutes: profile.defaultRestMinutes,
+      wrapTriggerTempF: 165,
+      environment: { altitudeFt: 0, humidityPct: 50, windMph: 5, ambientTempF: 70 },
+      targetPullTempF: Math.max(105, Math.round(finalTargetF - searPulseF - 4)),
+      thicknessIn,
+      doneness: options?.doneness,
+      reverseSear: effectiveReverseSear,
+    };
+
+    const co1 = estimateCarryoverF(syntheticBase, pitTempF, wrapStrategy);
+    const approxPull = Math.max(105, Math.round(finalTargetF - co1 - searPulseF));
+    const co2 = estimateCarryoverF(
+      { ...syntheticBase, targetPullTempF: approxPull },
+      pitTempF,
+      wrapStrategy
+    );
+    return Math.max(105, Math.round(finalTargetF - co2 - searPulseF));
+  }
 
   if (!profile.isCollagenHeavy) {
     // Poultry food-safety floor must never drop below target pull temp
@@ -471,6 +772,43 @@ export function computeRecommendedPullTempF(cut: MeatCut, altitudeFt: number): n
   const adjusted = profile.seaLevelPullTempF - boilDepression * 0.42;
   const maxSafeBelowBoil = Math.floor(boilF - 3);
   return Math.max(185, Math.min(profile.seaLevelPullTempF, Math.round(Math.min(adjusted, maxSafeBelowBoil))));
+}
+
+/**
+ * Returns a structured breakdown of doneness pull temp, carryover, and reverse-sear pulse.
+ */
+export function computeDonenessBreakdown(config: CookConfig): DonenessBreakdown {
+  const doneness: BeefDoneness = config.doneness ?? 'medium_rare';
+  const finalTargetF = getDonenessTargetFinalF(config.cut, doneness);
+  const { enabled: reverseSearEnabled, searMinutes } = resolveReverseSear(config);
+  const thicknessIn = resolveEffectiveThicknessIn(config);
+  const searPulseF = computeSearPulseF(config.cut, thicknessIn, reverseSearEnabled);
+  const recommendedPullTempF = computeRecommendedPullTempF(
+    config.cut,
+    config.environment.altitudeFt,
+    {
+      doneness,
+      reverseSear: reverseSearEnabled,
+      pitTempF: config.pitTempF,
+      weightLb: config.weightLb,
+      thicknessIn,
+      wrapStrategy: config.wrapStrategy,
+    }
+  );
+  const carryoverEstimateF = estimateCarryoverF(
+    { ...config, targetPullTempF: recommendedPullTempF },
+    config.pitTempF,
+    config.wrapStrategy
+  );
+  return {
+    doneness,
+    finalTargetF,
+    carryoverEstimateF,
+    searPulseF,
+    recommendedPullTempF,
+    reverseSearEnabled,
+    searMinutes,
+  };
 }
 
 /**
@@ -630,8 +968,10 @@ export function estimateCarryoverF(
   const profile = CUT_PROFILES[config.cut];
   const gradient = Math.max(0, pitTempAtPullF - config.targetPullTempF);
   const weightFactor = Math.pow(Math.max(1, config.weightLb) / profile.refWeightLb, 0.28);
+  const thicknessRatio = resolveEffectiveThicknessIn(config) / profile.refThicknessIn;
+  const thicknessFactor = Math.pow(Math.max(0.5, Math.min(2.0, thicknessRatio)), 0.35);
   const wrapRetention = wrapApplied === 'foil' ? 1.15 : wrapApplied === 'paper' ? 1.06 : 0.94;
-  const raw = gradient * profile.carryoverFactor * weightFactor * wrapRetention;
+  const raw = gradient * profile.carryoverFactor * weightFactor * thicknessFactor * wrapRetention;
   return Math.round(Math.max(1.5, Math.min(11, raw)) * 10) / 10;
 }
 
@@ -830,7 +1170,22 @@ export function predictCook(cook: ActiveCook, nowMs: number = Date.now()): CookP
   );
 
   const boilF = computeLocalBoilingPointF(cook.config.environment.altitudeFt);
-  const recPullF = computeRecommendedPullTempF(cook.config.cut, cook.config.environment.altitudeFt);
+  const { enabled: reverseSearEnabled, searMinutes } = resolveReverseSear(cook.config);
+  const nonCollagenBeef = isNonCollagenBeefCut(cook.config.cut);
+  const searPulseF = nonCollagenBeef
+    ? computeSearPulseF(cook.config.cut, estimatedThicknessIn, reverseSearEnabled)
+    : 0;
+  const donenessTargetFinalF = nonCollagenBeef
+    ? getDonenessTargetFinalF(cook.config.cut, cook.config.doneness)
+    : undefined;
+  const recPullF = computeRecommendedPullTempF(cook.config.cut, cook.config.environment.altitudeFt, {
+    doneness: cook.config.doneness,
+    reverseSear: reverseSearEnabled,
+    pitTempF: cook.config.pitTempF,
+    weightLb: cook.config.weightLb,
+    thicknessIn: estimatedThicknessIn,
+    wrapStrategy: cook.config.wrapStrategy,
+  });
   const targetPullTempF = cook.config.targetPullTempF;
 
   const projectedCurve: CurvePoint[] = [
@@ -900,8 +1255,12 @@ export function predictCook(cook: ActiveCook, nowMs: number = Date.now()): CookP
 
   const finalWrap = cook.actualWrap?.strategy ?? cook.config.wrapStrategy;
   const carryoverEstimateF = estimateCarryoverF(cook.config, currentPitTempF, finalWrap);
-  const estimatedPeakTempF = Math.round((targetPullTempF + carryoverEstimateF) * 10) / 10;
-  const projectedCompletionAt = projectedPullAt + Math.max(0, cook.config.restMinutes) * 60_000;
+  const estimatedPeakTempF = Math.round((targetPullTempF + carryoverEstimateF + searPulseF) * 10) / 10;
+  const restMs = Math.max(0, cook.config.restMinutes) * 60_000;
+  const projectedSearAt = reverseSearEnabled ? projectedPullAt + restMs : undefined;
+  const projectedCompletionAt = reverseSearEnabled
+    ? (projectedSearAt ?? projectedPullAt + restMs) + searMinutes * 60_000
+    : projectedPullAt + restMs;
 
   // Estimate current temperature by advancing along curve up to `nowMs` if `nowMs > anchorTime`
   let currentTempF = anchorTemp;
@@ -926,7 +1285,25 @@ export function predictCook(cook: ActiveCook, nowMs: number = Date.now()): CookP
   let nextStageTargetAt = barkEndAt;
   let nextStageTargetTempF = Math.min(160, targetPullTempF);
 
-  if (currentStage === 'bark') {
+  if (nonCollagenBeef) {
+    if (currentStage !== 'rest') {
+      nextStageLabel = reverseSearEnabled ? 'NEXT: PULL FOR REST & SEAR' : 'NEXT: PULL FROM PIT';
+      nextStageTargetAt = projectedPullAt;
+      nextStageTargetTempF = targetPullTempF;
+    } else if (reverseSearEnabled && projectedSearAt && nowMs < projectedSearAt) {
+      nextStageLabel = 'RESTING BEFORE SEAR';
+      nextStageTargetAt = projectedSearAt;
+      nextStageTargetTempF = Math.round(targetPullTempF + carryoverEstimateF);
+    } else if (reverseSearEnabled && projectedSearAt && nowMs >= projectedSearAt) {
+      nextStageLabel = 'REVERSE SEAR FINISH';
+      nextStageTargetAt = projectedCompletionAt;
+      nextStageTargetTempF = donenessTargetFinalF ?? Math.round(estimatedPeakTempF);
+    } else {
+      nextStageLabel = 'RESTING / CARRYOVER';
+      nextStageTargetAt = projectedCompletionAt;
+      nextStageTargetTempF = targetPullTempF;
+    }
+  } else if (currentStage === 'bark') {
     nextStageLabel = 'NEXT: BARK FORMATION';
     nextStageTargetAt = Math.min(barkEndAt, projectedPullAt);
     nextStageTargetTempF = Math.min(160, targetPullTempF);
@@ -986,8 +1363,10 @@ export function predictCook(cook: ActiveCook, nowMs: number = Date.now()): CookP
     nextStageTargetAt,
     nextStageTargetTempF,
     projectedPullAt,
+    ...(projectedSearAt !== undefined ? { projectedSearAt } : {}),
     projectedCompletionAt,
     carryoverEstimateF,
+    ...(nonCollagenBeef ? { searPulseF, donenessTargetFinalF } : {}),
     estimatedPeakTempF,
     barkEndAt,
     stallEndAt,
@@ -1157,7 +1536,7 @@ export function computeRecentRiseRateFPerHr(
  */
 export function isStallActive(cook: ActiveCook, prediction: CookPrediction): boolean {
   const profile = CUT_PROFILES[cook.config.cut];
-  if (!profile || profile.stallIntensity < 0.5) return false;
+  if (!profile || !profile.isCollagenHeavy || profile.stallIntensity < 0.5) return false;
 
   const currentTemp = prediction.currentTempF;
   if (currentTemp < 145 || currentTemp > 182 || currentTemp >= cook.config.targetPullTempF - 2) {

@@ -131,4 +131,76 @@ describe('buildCookTimeline & formatShareableTimelineText', () => {
     expect(sms).toContain('Serve');
     expect(sms).toContain('Need to start');
   });
+
+  it('orders Rest and Reverse Sear milestones for rib_roast and omits sear when disabled', () => {
+    const nowMs = Date.UTC(2026, 11, 29, 12, 0, 0);
+    const serveMs = nowMs + 12 * 3_600_000;
+    const ribCfg = makeConfig({
+      cut: 'rib_roast',
+      wrapStrategy: 'bare',
+      weightLb: 9.0,
+      pitTempF: 250,
+      restMinutes: 35,
+      doneness: 'medium_rare',
+      reverseSear: true,
+      searMinutes: 10,
+      targetPullTempF: 121,
+    });
+    const ribPred = previewConfigPrediction(ribCfg, DEFAULT_CALIBRATION, nowMs);
+
+    const fwd = buildCookTimeline(ribCfg, ribPred, {
+      mode: 'start_now',
+      targetTimeMs: nowMs,
+      nowMs,
+      preheatMinutes: 20,
+    });
+    expect(fwd.milestones.map((m) => m.kind)).toEqual([
+      'preheat',
+      'meat_on',
+      'pull',
+      'rest',
+      'reverse_sear',
+      'serve',
+    ]);
+    expect(fwd.serveMs).toBe(ribPred.projectedCompletionAt);
+
+    const rev = buildCookTimeline(ribCfg, ribPred, {
+      mode: 'serve_at',
+      targetTimeMs: serveMs,
+      nowMs,
+      preheatMinutes: 20,
+    });
+    expect(rev.milestones.map((m) => m.kind)).toEqual([
+      'preheat',
+      'meat_on',
+      'pull',
+      'rest',
+      'reverse_sear',
+      'serve',
+    ]);
+    expect(rev.serveMs).toBe(serveMs);
+    expect(rev.pullMs).toBe(serveMs - 45 * 60_000);
+
+    const sms = formatShareableTimelineText(ribCfg, fwd, ribPred);
+    expect(sms).toContain('Rest');
+    expect(sms).toContain('Reverse Sear');
+    expect(sms).toContain('10m');
+    expect(sms).toContain('121°F');
+    expect(sms).toContain('Final Target');
+
+    const noSearCfg = { ...ribCfg, reverseSear: false };
+    const noSearPred = previewConfigPrediction(noSearCfg, DEFAULT_CALIBRATION, nowMs);
+    const noSearTl = buildCookTimeline(noSearCfg, noSearPred, {
+      mode: 'start_now',
+      targetTimeMs: nowMs,
+      nowMs,
+    });
+    expect(noSearTl.milestones.map((m) => m.kind)).toEqual([
+      'preheat',
+      'meat_on',
+      'pull',
+      'rest',
+      'serve',
+    ]);
+  });
 });

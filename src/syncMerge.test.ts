@@ -166,4 +166,50 @@ describe('mergeBackupPayloads', () => {
     expect(merged.activeCook?.id).toBe('cook-live');
     expect(merged.archive).toHaveLength(1);
   });
+
+  it('preserves doneness, reverseSear, and searMinutes across activeCook sync merges', () => {
+    const start = 600_000;
+    const localActive: ActiveCook = {
+      ...makeActive('cook-rib', start),
+      config: {
+        ...baseConfig,
+        cut: 'rib_roast',
+        wrapStrategy: 'bare',
+        doneness: 'medium_rare',
+        reverseSear: false,
+        searMinutes: 8,
+      },
+    };
+    const remoteActive: ActiveCook = {
+      ...makeActive('cook-rib', start),
+      config: {
+        ...baseConfig,
+        cut: 'rib_roast',
+        wrapStrategy: 'bare',
+      },
+    };
+
+    const merged = mergeBackupPayloads(
+      {
+        version: 1,
+        exportedAt: 1000,
+        updatedAt: 1000,
+        activeCook: localActive,
+        archive: [],
+        calibration: DEFAULT_CALIBRATION,
+      },
+      {
+        version: 1,
+        exportedAt: 2000,
+        updatedAt: 2000,
+        activeCook: remoteActive,
+        archive: [],
+        calibration: DEFAULT_CALIBRATION,
+      }
+    );
+
+    expect(merged.activeCook?.config.doneness).toBe('medium_rare');
+    expect(merged.activeCook?.config.reverseSear).toBe(false);
+    expect(merged.activeCook?.config.searMinutes).toBe(8);
+  });
 });

@@ -126,9 +126,18 @@ function mergeSameActiveCook(
       : local.actualWrap ?? remote.actualWrap;
 
   const newer = remoteIsNewer ? remote : local;
+  const older = remoteIsNewer ? local : remote;
+  const mergedConfig = {
+    ...older.config,
+    ...newer.config,
+    doneness: newer.config.doneness ?? older.config.doneness,
+    reverseSear: newer.config.reverseSear ?? older.config.reverseSear,
+    searMinutes: newer.config.searMinutes ?? older.config.searMinutes,
+  };
 
   return {
     ...newer,
+    config: mergedConfig,
     probes: Array.from(probeMap.values()),
     logs: Array.from(logMap.values()).sort((a, b) => a.timestamp - b.timestamp),
     pitEvents: Array.from(pitMap.values()).sort((a, b) => a.timestamp - b.timestamp),

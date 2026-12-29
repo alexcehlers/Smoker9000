@@ -30,7 +30,9 @@ import {
 } from '../reminders';
 import {
   CUT_PROFILES,
+  isNonCollagenBeefCut,
   predictCook,
+  resolveReverseSear,
   simulateWhatIfScenario,
   type WhatIfScenario,
 } from '../thermodynamics';
@@ -237,6 +239,8 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
 
   const prediction = useMemo(() => predictCook(cook, nowMs), [cook, nowMs]);
   const cutProfile = CUT_PROFILES[cook.config.cut];
+  const nonCollagenBeef = isNonCollagenBeefCut(cook.config.cut);
+  const resolvedSear = useMemo(() => resolveReverseSear(cook.config), [cook.config]);
 
   // Seed temp input from last logged temp for selected probe, or predicted current temp if no logs yet
   useEffect(() => {
@@ -278,8 +282,8 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
     etaMs: number;
   }
   const railSteps: StageStep[] = useMemo(() => {
-    const restEndMs = (manualPhase ? manualPhase.enteredAt : prediction.projectedPullAt) +
-      Math.max(0, cook.config.restMinutes) * 60_000;
+    const restStartBase = manualPhase?.kind === 'rest' ? manualPhase.enteredAt : prediction.projectedPullAt;
+    const restEndMs = restStartBase + Math.max(0, cook.config.restMinutes) * 60_000;
     if (cutProfile.isCollagenHeavy) {
       return [
         { id: 'smoke', label: 'Smoke', etaMs: prediction.barkEndAt },
@@ -304,13 +308,41 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
       steps.push({ id: 'serve', label: 'Serve', etaMs: restEndMs });
       return steps;
     }
-    // Roasts fallback (Smoke -> Rest -> Serve; omits Sear unless enabled)
+    // Non-collagen beef roasts/steaks: Smoke -> Rest -> Sear -> Serve (or omit Sear if disabled)
+    const searStartMs =
+      manualPhase?.kind === 'sear'
+        ? manualPhase.enteredAt
+        : prediction.projectedSearAt ?? restEndMs;
+    const serveEtaMs = resolvedSear.enabled
+      ? searStartMs + resolvedSear.searMinutes * 60_000
+      : restEndMs;
+    if (resolvedSear.enabled) {
+      return [
+        { id: 'smoke', label: 'Smoke', etaMs: prediction.projectedPullAt },
+        { id: 'rest', label: 'Rest', etaMs: prediction.projectedSearAt ?? restEndMs },
+        { id: 'sear', label: 'Sear', etaMs: serveEtaMs },
+        { id: 'serve', label: 'Serve', etaMs: serveEtaMs },
+      ];
+    }
     return [
       { id: 'smoke', label: 'Smoke', etaMs: prediction.projectedPullAt },
       { id: 'rest', label: 'Rest', etaMs: restEndMs },
-      { id: 'serve', label: 'Serve', etaMs: restEndMs },
+      { id: 'serve', label: 'Serve', etaMs: serveEtaMs },
     ];
-  }, [cutProfile.isCollagenHeavy, cook.config.category, cook.config.wrapStrategy, cook.config.restMinutes, cook.startedAt, prediction.barkEndAt, prediction.stallEndAt, prediction.projectedPullAt, manualPhase]);
+  }, [
+    cutProfile.isCollagenHeavy,
+    cook.config.category,
+    cook.config.wrapStrategy,
+    cook.config.restMinutes,
+    cook.startedAt,
+    prediction.barkEndAt,
+    prediction.stallEndAt,
+    prediction.projectedPullAt,
+    prediction.projectedSearAt,
+    manualPhase,
+    resolvedSear.enabled,
+    resolvedSear.searMinutes,
+  ]);
 
   const activeStageIdx = useMemo(() => {
     if (manualPhase) {
@@ -568,27 +600,44 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
             👉 TARGET: {prediction.nextStageTargetTempF}°F
           </div>
 
-          <button
-            type="button"
-            onClick={() => setWrapModalOpen(true)}
-            className="btn-press"
-            style={{
-              backgroundColor: 'rgba(18, 18, 18, 0.3)',
-              border: '1px solid rgba(255, 255, 255, 0.35)',
-              color: '#FFFFFF',
-              borderRadius: 999,
-              padding: '6px 11px',
-              fontSize: 11,
-              fontWeight: 700,
-              letterSpacing: '0.05em',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-            }}
-          >
-            <PackageCheck size={13} />
-            {cook.actualWrap ? `✓ ${activeWrapLabel}` : activeWrapLabel}
-          </button>
+          {!nonCollagenBeef ? (
+            <button
+              type="button"
+              onClick={() => setWrapModalOpen(true)}
+              className="btn-press"
+              style={{
+                backgroundColor: 'rgba(18, 18, 18, 0.3)',
+                border: '1px solid rgba(255, 255, 255, 0.35)',
+                color: '#FFFFFF',
+                borderRadius: 999,
+                padding: '6px 11px',
+                fontSize: 11,
+                fontWeight: 700,
+                letterSpacing: '0.05em',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+              }}
+            >
+              <PackageCheck size={13} />
+              {cook.actualWrap ? `✓ ${activeWrapLabel}` : activeWrapLabel}
+            </button>
+          ) : resolvedSear.enabled ? (
+            <div
+              style={{
+                backgroundColor: 'rgba(18, 18, 18, 0.3)',
+                border: '1px solid rgba(255, 255, 255, 0.35)',
+                color: '#FFFFFF',
+                borderRadius: 999,
+                padding: '6px 11px',
+                fontSize: 11,
+                fontWeight: 700,
+                letterSpacing: '0.05em',
+              }}
+            >
+              SEAR {resolvedSear.searMinutes}M
+            </div>
+          ) : null}
         </div>
       </section>
 
@@ -659,19 +708,37 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
         >
           <div className="tabular-nums" style={{ fontSize: 11, color: '#9CA3AF' }}>
             {manualPhase ? (
-              <>
+              manualPhase.kind === 'serve' ? (
                 <strong style={{ color: '#34D399', textTransform: 'uppercase' }}>
-                  {manualPhase.kind}
-                </strong>{' '}
-                ELAPSED{' '}
-                <strong style={{ color: '#FFFFFF' }}>
-                  {Math.floor(Math.max(0, nowMs - manualPhase.enteredAt) / 60_000)}m
-                </strong>{' '}
-                &bull; SERVE{' '}
-                <strong style={{ color: '#34D399' }}>
-                  {formatClock(manualPhase.enteredAt + Math.max(0, cook.config.restMinutes) * 60_000)}
+                  READY TO SERVE
                 </strong>
-              </>
+              ) : manualPhase.kind === 'sear' ? (
+                <>
+                  <strong style={{ color: '#FF5500', textTransform: 'uppercase' }}>SEAR</strong>{' '}
+                  ELAPSED{' '}
+                  <strong style={{ color: '#FFFFFF' }}>
+                    {Math.floor(Math.max(0, nowMs - manualPhase.enteredAt) / 60_000)}m
+                  </strong>{' '}
+                  &bull; DONE{' '}
+                  <strong style={{ color: '#34D399' }}>
+                    {formatClock(manualPhase.enteredAt + resolvedSear.searMinutes * 60_000)}
+                  </strong>
+                </>
+              ) : (
+                <>
+                  <strong style={{ color: '#34D399', textTransform: 'uppercase' }}>
+                    {manualPhase.kind}
+                  </strong>{' '}
+                  ELAPSED{' '}
+                  <strong style={{ color: '#FFFFFF' }}>
+                    {Math.floor(Math.max(0, nowMs - manualPhase.enteredAt) / 60_000)}m
+                  </strong>{' '}
+                  &bull; {resolvedSear.enabled ? 'SEAR' : 'SERVE'}{' '}
+                  <strong style={{ color: '#34D399' }}>
+                    {formatClock(manualPhase.enteredAt + Math.max(0, cook.config.restMinutes) * 60_000)}
+                  </strong>
+                </>
+              )
             ) : (
               <>
                 ETA <strong style={{ color: '#FFFFFF' }}>{nextMilestone.label.toUpperCase()}</strong>:{' '}
@@ -700,6 +767,91 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
             >
               PULLED → {pullActionLabel}
             </button>
+          ) : nonCollagenBeef && manualPhase.kind === 'rest' ? (
+            <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={() =>
+                  setPersistedPhase({
+                    kind: resolvedSear.enabled ? 'sear' : 'serve',
+                    enteredAt: Date.now(),
+                  })
+                }
+                className="btn-press"
+                style={{
+                  minHeight: 36,
+                  backgroundColor: resolvedSear.enabled ? '#FF5500' : '#1B3B2B',
+                  border: resolvedSear.enabled ? '1px solid #FF5500' : '1px solid #34D399',
+                  borderRadius: 999,
+                  padding: '0 10px',
+                  color: resolvedSear.enabled ? '#FFFFFF' : '#34D399',
+                  fontSize: 10,
+                  fontWeight: 800,
+                  letterSpacing: '0.05em',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {resolvedSear.enabled ? 'START SEAR' : 'MARK SERVED'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPersistedPhase(null)}
+                className="btn-press"
+                style={{
+                  minHeight: 36,
+                  backgroundColor: '#262626',
+                  border: '1px solid #3A3A3A',
+                  borderRadius: 999,
+                  padding: '0 8px',
+                  color: '#D1D5DB',
+                  fontSize: 10,
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                BACK
+              </button>
+            </div>
+          ) : nonCollagenBeef && manualPhase.kind === 'sear' ? (
+            <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={() => setPersistedPhase({ kind: 'serve', enteredAt: Date.now() })}
+                className="btn-press"
+                style={{
+                  minHeight: 36,
+                  backgroundColor: '#1B3B2B',
+                  border: '1px solid #34D399',
+                  borderRadius: 999,
+                  padding: '0 10px',
+                  color: '#34D399',
+                  fontSize: 10,
+                  fontWeight: 800,
+                  letterSpacing: '0.05em',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                MARK SERVED
+              </button>
+              <button
+                type="button"
+                onClick={() => setPersistedPhase(null)}
+                className="btn-press"
+                style={{
+                  minHeight: 36,
+                  backgroundColor: '#262626',
+                  border: '1px solid #3A3A3A',
+                  borderRadius: 999,
+                  padding: '0 8px',
+                  color: '#D1D5DB',
+                  fontSize: 10,
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                BACK
+              </button>
+            </div>
           ) : (
             <button
               type="button"
@@ -774,7 +926,9 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
                 textAlign: 'left',
               }}
             >
-              After <strong style={{ color: '#FFFFFF', textDecoration: 'underline' }}>{cook.config.restMinutes}m rest</strong> &bull; Peak ~{Math.round(prediction.estimatedPeakTempF)}°F
+              After <strong style={{ color: '#FFFFFF', textDecoration: 'underline' }}>{cook.config.restMinutes}m rest</strong>
+              {resolvedSear.enabled ? ` + ${resolvedSear.searMinutes}m sear` : ''} &bull;{' '}
+              {resolvedSear.enabled ? 'Final' : 'Peak'} ~{Math.round(prediction.estimatedPeakTempF)}°F
             </button>
           </div>
         </div>
@@ -1053,20 +1207,24 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
             scenario: { kind: 'pit_delta', deltaF: 50, label: '+50°F Pit' },
             disabled: atTarget || prediction.currentPitTempF >= 450,
           },
-          {
-            id: 'wrap_paper',
-            scenario: { kind: 'wrap', strategy: 'paper', label: 'Wrap Paper' },
-            disabled:
-              atTarget ||
-              isPoultry ||
-              cook.actualWrap?.strategy === 'paper' ||
-              cook.actualWrap?.strategy === 'foil',
-          },
-          {
-            id: 'wrap_foil',
-            scenario: { kind: 'wrap', strategy: 'foil', label: 'Wrap Foil' },
-            disabled: atTarget || isPoultry || cook.actualWrap?.strategy === 'foil',
-          },
+          ...(nonCollagenBeef
+            ? []
+            : [
+                {
+                  id: 'wrap_paper',
+                  scenario: { kind: 'wrap' as const, strategy: 'paper' as const, label: 'Wrap Paper' },
+                  disabled:
+                    atTarget ||
+                    isPoultry ||
+                    cook.actualWrap?.strategy === 'paper' ||
+                    cook.actualWrap?.strategy === 'foil',
+                },
+                {
+                  id: 'wrap_foil',
+                  scenario: { kind: 'wrap' as const, strategy: 'foil' as const, label: 'Wrap Foil' },
+                  disabled: atTarget || isPoultry || cook.actualWrap?.strategy === 'foil',
+                },
+              ]),
         ];
 
         const activeEntry =
@@ -1351,7 +1509,9 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
           >
             {eventPitDraft !== null || eventWrapDraft !== null
               ? `+ EVENT QUEUED: ${eventPitDraft !== null ? `PIT ${eventPitDraft}°` : ''}${eventPitDraft !== null && eventWrapDraft !== null ? ' • ' : ''}${eventWrapDraft !== null ? `WRAP ${eventWrapDraft.toUpperCase()}` : ''}`
-              : '+ LOG TEMP + PIT / WRAP EVENT'}
+              : nonCollagenBeef
+                ? '+ LOG TEMP + PIT EVENT'
+                : '+ LOG TEMP + PIT / WRAP EVENT'}
           </button>
 
           {eventBundleOpen && (
@@ -1409,49 +1569,51 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
                 </div>
               </div>
 
-              <div>
-                <div className="micro-label" style={{ color: '#6B7280', fontSize: 10, marginBottom: 5 }}>
-                  MARK WRAP (OPTIONAL)
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
-                  <button
-                    type="button"
-                    onClick={() => setEventWrapDraft(null)}
-                    style={{
-                      minHeight: 40,
-                      backgroundColor: eventWrapDraft === null ? '#262626' : '#1B1B1B',
-                      border: eventWrapDraft === null ? '1px solid #9CA3AF' : '1px solid #2E2E2E',
-                      borderRadius: 8,
-                      color: '#D1D5DB',
-                      fontSize: 10,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    KEEP
-                  </button>
-                  {(['bare', 'paper', 'foil'] as WrapStrategy[]).map((strat) => (
+              {!nonCollagenBeef && (
+                <div>
+                  <div className="micro-label" style={{ color: '#6B7280', fontSize: 10, marginBottom: 5 }}>
+                    MARK WRAP (OPTIONAL)
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
                     <button
-                      key={strat}
                       type="button"
-                      onClick={() => setEventWrapDraft(strat)}
+                      onClick={() => setEventWrapDraft(null)}
                       style={{
                         minHeight: 40,
-                        backgroundColor: eventWrapDraft === strat ? 'rgba(255, 85, 0, 0.16)' : '#1B1B1B',
-                        border: eventWrapDraft === strat ? '1px solid #FF5500' : '1px solid #2E2E2E',
+                        backgroundColor: eventWrapDraft === null ? '#262626' : '#1B1B1B',
+                        border: eventWrapDraft === null ? '1px solid #9CA3AF' : '1px solid #2E2E2E',
                         borderRadius: 8,
-                        color: eventWrapDraft === strat ? '#FF5500' : '#D1D5DB',
+                        color: '#D1D5DB',
                         fontSize: 10,
-                        fontWeight: 800,
-                        textTransform: 'uppercase',
+                        fontWeight: 700,
                         cursor: 'pointer',
                       }}
                     >
-                      {strat}
+                      KEEP
                     </button>
-                  ))}
+                    {(['bare', 'paper', 'foil'] as WrapStrategy[]).map((strat) => (
+                      <button
+                        key={strat}
+                        type="button"
+                        onClick={() => setEventWrapDraft(strat)}
+                        style={{
+                          minHeight: 40,
+                          backgroundColor: eventWrapDraft === strat ? 'rgba(255, 85, 0, 0.16)' : '#1B1B1B',
+                          border: eventWrapDraft === strat ? '1px solid #FF5500' : '1px solid #2E2E2E',
+                          borderRadius: 8,
+                          color: eventWrapDraft === strat ? '#FF5500' : '#D1D5DB',
+                          fontSize: 10,
+                          fontWeight: 800,
+                          textTransform: 'uppercase',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {strat}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -1617,7 +1779,7 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
                 </label>
                 <NumericInput
                   value={cook.config.targetPullTempF}
-                  min={135}
+                  min={105}
                   max={212}
                   integer
                   suffix="°F"

@@ -23,16 +23,21 @@ import {
   type TimelineMode,
 } from '../reminders';
 import {
-  ATTRIBUTES_BY_CATEGORY,
   CUT_PROFILES,
   CUTS_BY_CATEGORY,
+  computeDonenessBreakdown,
   computeLocalBoilingPointF,
   computeRecommendedPullTempF,
   estimateCutThicknessIn,
+  getAttributeOptionsForCut,
+  getDonenessTargetFinalF,
+  isNonCollagenBeefCut,
   previewConfigPrediction,
+  resolveReverseSear,
 } from '../thermodynamics';
 import type {
   ArchivedCook,
+  BeefDoneness,
   CookConfig,
   CutAttribute,
   EnvironmentConditions,
@@ -61,7 +66,11 @@ function buildDefaultConfig(
   env: EnvironmentConditions
 ): CookConfig {
   const profile = CUT_PROFILES[cut];
-  const defaultAttr = ATTRIBUTES_BY_CATEGORY[profile.category].options[0].value;
+  const defaultAttr = getAttributeOptionsForCut(cut).options[0].value;
+  const nonCollagenBeef = isNonCollagenBeefCut(cut);
+  const doneness: BeefDoneness | undefined = nonCollagenBeef ? 'medium_rare' : undefined;
+  const reverseSear = nonCollagenBeef ? (profile.defaultReverseSear ?? true) : undefined;
+  const searMinutes = nonCollagenBeef ? (profile.defaultSearMinutes ?? 5) : undefined;
   return {
     category: profile.category,
     cut,
@@ -75,8 +84,34 @@ function buildDefaultConfig(
     restMinutes: profile.defaultRestMinutes,
     wrapTriggerTempF: 165,
     environment: env,
-    targetPullTempF: computeRecommendedPullTempF(cut, env.altitudeFt),
+    ...(nonCollagenBeef ? { doneness, reverseSear, searMinutes } : {}),
+    targetPullTempF: computeRecommendedPullTempF(cut, env.altitudeFt, {
+      doneness,
+      reverseSear,
+      pitTempF: profile.defaultPitTempF,
+      weightLb: profile.defaultWeightLb,
+      wrapStrategy: profile.defaultWrap,
+    }),
   };
+}
+
+const DONENESS_OPTIONS: { id: BeefDoneness; label: string }[] = [
+  { id: 'rare', label: 'RARE' },
+  { id: 'medium_rare', label: 'MED-RARE' },
+  { id: 'medium', label: 'MEDIUM' },
+  { id: 'medium_well', label: 'MED-WELL' },
+];
+
+function computeConfigRecPull(cfg: CookConfig): number {
+  const resolved = resolveReverseSear(cfg);
+  return computeRecommendedPullTempF(cfg.cut, cfg.environment.altitudeFt, {
+    doneness: cfg.doneness,
+    reverseSear: resolved.enabled,
+    pitTempF: cfg.pitTempF,
+    weightLb: cfg.weightLb,
+    thicknessIn: cfg.thicknessIn,
+    wrapStrategy: cfg.wrapStrategy,
+  });
 }
 
 function formatClock(ms: number): string {
@@ -132,10 +167,14 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
   const activeSurfacePrep: SurfacePrep = config.surfacePrep ?? 'none';
   const activeArchetype = CUT_PROFILES[config.cut].archetype;
 
-  const recommendedPullTempF = useMemo(
-    () => computeRecommendedPullTempF(config.cut, config.environment.altitudeFt),
-    [config.cut, config.environment.altitudeFt]
+  const nonCollagenBeef = isNonCollagenBeefCut(config.cut);
+  const resolvedSear = useMemo(() => resolveReverseSear(config), [config]);
+  const donenessBreakdown = useMemo(
+    () => (nonCollagenBeef ? computeDonenessBreakdown(config) : null),
+    [nonCollagenBeef, config]
   );
+
+  const recommendedPullTempF = useMemo(() => computeConfigRecPull(config), [config]);
 
   const localBoilingPointF = useMemo(
     () => computeLocalBoilingPointF(config.environment.altitudeFt),
@@ -150,7 +189,12 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
   const handleCategoryChange = (category: MeatCategory) => {
     const nextCut = CUTS_BY_CATEGORY[category][0];
     const profile = CUT_PROFILES[nextCut];
-    const defaultAttr = ATTRIBUTES_BY_CATEGORY[category].options[0].value;
+    const nextAttrOpts = getAttributeOptionsForCut(nextCut).options;
+    const defaultAttr = nextAttrOpts[0].value;
+    const isRoastSteak = isNonCollagenBeefCut(nextCut);
+    const doneness: BeefDoneness | undefined = isRoastSteak ? 'medium_rare' : undefined;
+    const reverseSear = isRoastSteak ? (profile.defaultReverseSear ?? true) : undefined;
+    const searMinutes = isRoastSteak ? (profile.defaultSearMinutes ?? 5) : undefined;
     setConfig((prev) => ({
       ...prev,
       category,
@@ -161,33 +205,76 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
       pitTempF: profile.defaultPitTempF,
       restMinutes: profile.defaultRestMinutes,
       thicknessIn: undefined,
-      targetPullTempF: computeRecommendedPullTempF(nextCut, prev.environment.altitudeFt),
+      doneness,
+      reverseSear,
+      searMinutes,
+      targetPullTempF: computeRecommendedPullTempF(nextCut, prev.environment.altitudeFt, {
+        doneness,
+        reverseSear,
+        pitTempF: profile.defaultPitTempF,
+        weightLb: profile.defaultWeightLb,
+        wrapStrategy: profile.defaultWrap,
+      }),
     }));
   };
 
   const handleCutChange = (cut: MeatCut) => {
     const profile = CUT_PROFILES[cut];
-    setConfig((prev) => ({
-      ...prev,
-      cut,
-      wrapStrategy: profile.defaultWrap,
-      weightLb: profile.defaultWeightLb,
-      pitTempF: profile.defaultPitTempF,
-      restMinutes: profile.defaultRestMinutes,
-      thicknessIn: undefined,
-      targetPullTempF: computeRecommendedPullTempF(cut, prev.environment.altitudeFt),
-    }));
+    const nextAttrOpts = getAttributeOptionsForCut(cut).options;
+    const isRoastSteak = isNonCollagenBeefCut(cut);
+    setConfig((prev) => {
+      const nextAttribute = nextAttrOpts.some((o) => o.value === prev.attribute)
+        ? prev.attribute
+        : nextAttrOpts[0].value;
+      const doneness: BeefDoneness | undefined = isRoastSteak
+        ? (prev.doneness ?? 'medium_rare')
+        : undefined;
+      const reverseSear = isRoastSteak ? (profile.defaultReverseSear ?? true) : undefined;
+      const searMinutes = isRoastSteak ? (profile.defaultSearMinutes ?? 5) : undefined;
+      return {
+        ...prev,
+        cut,
+        attribute: nextAttribute,
+        wrapStrategy: profile.defaultWrap,
+        weightLb: profile.defaultWeightLb,
+        pitTempF: profile.defaultPitTempF,
+        restMinutes: profile.defaultRestMinutes,
+        thicknessIn: undefined,
+        doneness,
+        reverseSear,
+        searMinutes,
+        targetPullTempF: computeRecommendedPullTempF(cut, prev.environment.altitudeFt, {
+          doneness,
+          reverseSear,
+          pitTempF: profile.defaultPitTempF,
+          weightLb: profile.defaultWeightLb,
+          wrapStrategy: profile.defaultWrap,
+        }),
+      };
+    });
+  };
+
+  const updateWithAutoPull = (updater: (prev: CookConfig) => CookConfig, forcePull = false) => {
+    setConfig((prev) => {
+      const oldRec = computeConfigRecPull(prev);
+      const next = updater(prev);
+      const newRec = computeConfigRecPull(next);
+      if (forcePull || (isNonCollagenBeefCut(next.cut) && prev.targetPullTempF === oldRec)) {
+        return { ...next, targetPullTempF: newRec };
+      }
+      return next;
+    });
   };
 
   const updateEnvironmentField = (field: keyof EnvironmentConditions, value: number) => {
     setConfig((prev) => {
       const nextEnv = { ...prev.environment, [field]: value };
-      const oldRec = computeRecommendedPullTempF(prev.cut, prev.environment.altitudeFt);
-      const newRec = computeRecommendedPullTempF(prev.cut, nextEnv.altitudeFt);
+      const oldRec = computeConfigRecPull(prev);
+      const next = { ...prev, environment: nextEnv };
+      const newRec = computeConfigRecPull(next);
       const shouldUpdateTarget = field === 'altitudeFt' && prev.targetPullTempF === oldRec;
       return {
-        ...prev,
-        environment: nextEnv,
+        ...next,
         targetPullTempF: shouldUpdateTarget ? newRec : prev.targetPullTempF,
       };
     });
@@ -199,11 +286,11 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
     try {
       const synced = await syncLiveEnvironment();
       setConfig((prev) => {
-        const oldRec = computeRecommendedPullTempF(prev.cut, prev.environment.altitudeFt);
-        const newRec = computeRecommendedPullTempF(prev.cut, synced.altitudeFt);
+        const oldRec = computeConfigRecPull(prev);
+        const next = { ...prev, environment: synced };
+        const newRec = computeConfigRecPull(next);
         return {
-          ...prev,
-          environment: synced,
+          ...next,
           targetPullTempF: prev.targetPullTempF === oldRec ? newRec : prev.targetPullTempF,
         };
       });
@@ -215,7 +302,7 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
     }
   };
 
-  const attrGroup = ATTRIBUTES_BY_CATEGORY[config.category];
+  const attrGroup = getAttributeOptionsForCut(config.cut);
   const estHours = Math.max(0.1, (previewPrediction.projectedPullAt - Date.now()) / 3_600_000);
   const serveTargetMs = parseLocalDateTimeInput(serveAtInput) ?? undefined;
   const timeline = useMemo(
@@ -225,9 +312,17 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
         targetTimeMs: scheduleMode === 'serve_at' ? serveTargetMs : undefined,
         nowMs: Date.now(),
         preheatMinutes,
-        reverseSearMinutes,
+        reverseSearMinutes: nonCollagenBeef ? undefined : reverseSearMinutes,
       }),
-    [config, previewPrediction, scheduleMode, serveTargetMs, preheatMinutes, reverseSearMinutes]
+    [
+      config,
+      previewPrediction,
+      scheduleMode,
+      serveTargetMs,
+      preheatMinutes,
+      nonCollagenBeef,
+      reverseSearMinutes,
+    ]
   );
 
   const handleCopyTimeline = async () => {
@@ -415,14 +510,27 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
                   REVERSE SEAR (MIN)
                 </label>
                 <NumericInput
-                  value={reverseSearMinutes}
+                  value={nonCollagenBeef ? resolvedSear.searMinutes : reverseSearMinutes}
                   min={0}
                   max={60}
-                  step={5}
+                  step={1}
                   integer
                   suffix="M"
                   ariaLabel="Reverse sear minutes"
-                  onChange={setReverseSearMinutes}
+                  onChange={(val) => {
+                    if (nonCollagenBeef) {
+                      updateWithAutoPull(
+                        (p) => ({
+                          ...p,
+                          reverseSear: val > 0,
+                          searMinutes: val,
+                        }),
+                        true
+                      );
+                    } else {
+                      setReverseSearMinutes(val);
+                    }
+                  }}
                 />
               </div>
             </div>
@@ -563,14 +671,21 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
           })}
         </div>
 
-        {/* Dynamic Sub-Cut Pills */}
+        {/* Dynamic Sub-Cut Pills (2-col grid for 9 beef cuts, flex row for 3) */}
         <div style={{ marginTop: 12 }}>
           <div className="micro-label" style={{ color: '#6B7280', fontSize: 10, marginBottom: 8 }}>
             2. CUT SELECTION
           </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+          <div
+            style={
+              CUTS_BY_CATEGORY[config.category].length > 3
+                ? { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 7 }
+                : { display: 'flex', flexWrap: 'wrap', gap: 7 }
+            }
+          >
             {CUTS_BY_CATEGORY[config.category].map((cutId) => {
               const active = config.cut === cutId;
+              const isGrid = CUTS_BY_CATEGORY[config.category].length > 3;
               return (
                 <button
                   key={cutId}
@@ -578,16 +693,19 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
                   onClick={() => handleCutChange(cutId)}
                   className="btn-press"
                   style={{
-                    flex: '1 1 auto',
+                    flex: isGrid ? undefined : '1 1 auto',
+                    minHeight: 44,
                     backgroundColor: active ? '#FF5500' : '#151515',
                     border: active ? '1px solid #FF5500' : '1px solid #2E2E2E',
                     color: active ? '#FFFFFF' : '#D1D5DB',
-                    borderRadius: 999,
-                    padding: '8px 11px',
+                    borderRadius: isGrid ? 12 : 999,
+                    padding: isGrid ? '8px 8px' : '8px 11px',
                     fontSize: 11,
                     fontWeight: 700,
-                    letterSpacing: '0.06em',
-                    whiteSpace: 'nowrap',
+                    letterSpacing: '0.05em',
+                    lineHeight: 1.2,
+                    whiteSpace: isGrid ? 'normal' : 'nowrap',
+                    textAlign: 'center',
                   }}
                 >
                   {CUT_PROFILES[cutId].label}
@@ -603,9 +721,16 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
         <div className="micro-label" style={{ color: '#9CA3AF', marginBottom: 10 }}>
           3. {attrGroup.title}
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+        <div
+          style={
+            attrGroup.options.length > 3
+              ? { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 7 }
+              : { display: 'flex', flexWrap: 'wrap', gap: 7 }
+          }
+        >
           {attrGroup.options.map((opt) => {
             const active = config.attribute === opt.value;
+            const isGrid = attrGroup.options.length > 3;
             return (
               <button
                 key={opt.value}
@@ -613,16 +738,17 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
                 onClick={() => setConfig((p) => ({ ...p, attribute: opt.value as CutAttribute }))}
                 className="btn-press"
                 style={{
-                  flex: '1 1 auto',
+                  flex: isGrid ? undefined : '1 1 auto',
+                  minHeight: 44,
                   backgroundColor: active ? 'rgba(255, 85, 0, 0.16)' : '#151515',
                   border: active ? '1.5px solid #FF5500' : '1px solid #2E2E2E',
                   color: active ? '#FFFFFF' : '#9CA3AF',
                   borderRadius: 12,
-                  padding: '10px 10px',
+                  padding: '8px 8px',
                   fontSize: 11,
                   fontWeight: 700,
-                  letterSpacing: '0.06em',
-                  whiteSpace: 'nowrap',
+                  letterSpacing: '0.05em',
+                  whiteSpace: isGrid ? 'normal' : 'nowrap',
                 }}
               >
                 {opt.label}
@@ -632,38 +758,201 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
         </div>
       </section>
 
-      {/* 4. WRAP STRATEGY */}
-      <section className="tactical-card" style={{ padding: 14 }}>
-        <div className="micro-label" style={{ color: '#9CA3AF', marginBottom: 10 }}>
-          4. WRAP STRATEGY
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
-          {(['bare', 'paper', 'foil'] as WrapStrategy[]).map((strategy) => {
-            const active = config.wrapStrategy === strategy;
-            return (
-              <button
-                key={strategy}
-                type="button"
-                onClick={() => setConfig((p) => ({ ...p, wrapStrategy: strategy }))}
-                className="btn-press"
-                style={{
-                  backgroundColor: active ? 'rgba(255, 85, 0, 0.16)' : '#151515',
-                  border: active ? '1.5px solid #FF5500' : '1px solid #2E2E2E',
-                  color: active ? '#FFFFFF' : '#9CA3AF',
-                  borderRadius: 12,
-                  padding: '11px 8px',
-                  fontSize: 12,
-                  fontWeight: 800,
-                  letterSpacing: '0.08em',
-                  textTransform: 'uppercase',
-                }}
-              >
-                {strategy}
-              </button>
-            );
-          })}
-        </div>
-      </section>
+      {/* 4. DONENESS & REVERSE SEAR (non-collagen beef) OR WRAP STRATEGY */}
+      {nonCollagenBeef && donenessBreakdown ? (
+        <section className="tactical-card" style={{ padding: 14 }}>
+          <div className="micro-label" style={{ color: '#9CA3AF', marginBottom: 10 }}>
+            4. DONENESS &amp; REVERSE SEAR
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
+            {DONENESS_OPTIONS.map((opt) => {
+              const active = (config.doneness ?? 'medium_rare') === opt.id;
+              const finalTemp = getDonenessTargetFinalF(config.cut, opt.id);
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    updateWithAutoPull((p) => ({ ...p, doneness: opt.id }), true)
+                  }
+                  className="btn-press"
+                  style={{
+                    minHeight: 48,
+                    backgroundColor: active ? 'rgba(255, 85, 0, 0.16)' : '#151515',
+                    border: active ? '1.5px solid #FF5500' : '1px solid #2E2E2E',
+                    color: active ? '#FFFFFF' : '#9CA3AF',
+                    borderRadius: 12,
+                    padding: '6px 4px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 2,
+                  }}
+                >
+                  <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.04em' }}>
+                    {opt.label}
+                  </span>
+                  <span
+                    className="tabular-nums"
+                    style={{ fontSize: 11, fontWeight: 700, color: active ? '#FF5500' : '#6B7280' }}
+                  >
+                    {finalTemp}°
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className="tabular-nums"
+            style={{
+              marginTop: 10,
+              backgroundColor: '#151515',
+              border: '1px solid #2A2A2A',
+              borderRadius: 12,
+              padding: '9px 10px',
+              display: 'grid',
+              gridTemplateColumns: donenessBreakdown.reverseSearEnabled
+                ? 'repeat(4, minmax(0, 1fr))'
+                : 'repeat(3, minmax(0, 1fr))',
+              gap: 6,
+              textAlign: 'center',
+            }}
+          >
+            <div>
+              <div className="micro-label" style={{ fontSize: 9, color: '#6B7280' }}>
+                PULL
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: '#FF5500' }}>
+                {donenessBreakdown.recommendedPullTempF}°F
+              </div>
+            </div>
+            <div>
+              <div className="micro-label" style={{ fontSize: 9, color: '#6B7280' }}>
+                CARRYOVER
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: '#E5E7EB' }}>
+                +{donenessBreakdown.carryoverEstimateF.toFixed(1)}°
+              </div>
+            </div>
+            {donenessBreakdown.reverseSearEnabled && (
+              <div>
+                <div className="micro-label" style={{ fontSize: 9, color: '#6B7280' }}>
+                  SEAR PULSE
+                </div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: '#FBBF24' }}>
+                  +{donenessBreakdown.searPulseF.toFixed(1)}°
+                </div>
+              </div>
+            )}
+            <div>
+              <div className="micro-label" style={{ fontSize: 9, color: '#6B7280' }}>
+                TARGET
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: '#34D399' }}>
+                {donenessBreakdown.finalTargetF}°F
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
+            <button
+              type="button"
+              onClick={() =>
+                updateWithAutoPull(
+                  (p) => ({
+                    ...p,
+                    reverseSear: !resolvedSear.enabled,
+                    searMinutes:
+                      !resolvedSear.enabled && (p.searMinutes ?? 0) <= 0
+                        ? (CUT_PROFILES[p.cut].defaultSearMinutes ?? 5)
+                        : p.searMinutes,
+                  }),
+                  true
+                )
+              }
+              className="btn-press"
+              style={{
+                width: '100%',
+                minHeight: 44,
+                backgroundColor: resolvedSear.enabled ? 'rgba(255, 85, 0, 0.14)' : '#151515',
+                border: resolvedSear.enabled ? '1.5px solid #FF5500' : '1px solid #2E2E2E',
+                borderRadius: 12,
+                padding: '8px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                color: '#FFFFFF',
+                fontSize: 12,
+                fontWeight: 800,
+                letterSpacing: '0.06em',
+              }}
+            >
+              <span>REVERSE SEAR FINISH</span>
+              <span style={{ color: resolvedSear.enabled ? '#FF5500' : '#6B7280' }}>
+                {resolvedSear.enabled ? `ON • ${resolvedSear.searMinutes}M` : 'OFF'}
+              </span>
+            </button>
+
+            {resolvedSear.enabled && (
+              <div>
+                <label
+                  className="micro-label"
+                  style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}
+                >
+                  SEAR DURATION (MIN)
+                </label>
+                <NumericInput
+                  value={config.searMinutes ?? CUT_PROFILES[config.cut].defaultSearMinutes ?? 5}
+                  min={1}
+                  max={30}
+                  step={1}
+                  integer
+                  showSteppers
+                  suffix="M"
+                  ariaLabel="Reverse sear duration in minutes"
+                  onChange={(val) =>
+                    updateWithAutoPull((p) => ({ ...p, reverseSear: true, searMinutes: val }), true)
+                  }
+                />
+              </div>
+            )}
+          </div>
+        </section>
+      ) : (
+        <section className="tactical-card" style={{ padding: 14 }}>
+          <div className="micro-label" style={{ color: '#9CA3AF', marginBottom: 10 }}>
+            4. WRAP STRATEGY
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+            {(['bare', 'paper', 'foil'] as WrapStrategy[]).map((strategy) => {
+              const active = config.wrapStrategy === strategy;
+              return (
+                <button
+                  key={strategy}
+                  type="button"
+                  onClick={() => setConfig((p) => ({ ...p, wrapStrategy: strategy }))}
+                  className="btn-press"
+                  style={{
+                    backgroundColor: active ? 'rgba(255, 85, 0, 0.16)' : '#151515',
+                    border: active ? '1.5px solid #FF5500' : '1px solid #2E2E2E',
+                    color: active ? '#FFFFFF' : '#9CA3AF',
+                    borderRadius: 12,
+                    padding: '11px 8px',
+                    fontSize: 12,
+                    fontWeight: 800,
+                    letterSpacing: '0.08em',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  {strategy}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* 5. MASS & HEAT */}
       <section className="tactical-card" style={{ padding: 14 }}>
@@ -683,9 +972,82 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
               showSteppers
               suffix="LB"
               ariaLabel="Meat weight in pounds"
-              onChange={(val) => setConfig((p) => ({ ...p, weightLb: val }))}
+              onChange={(val) => updateWithAutoPull((p) => ({ ...p, weightLb: val }))}
             />
           </div>
+
+          {config.cut === 'thick_steak' && (
+            <div>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: 5,
+                }}
+              >
+                <label className="micro-label" style={{ color: '#6B7280', fontSize: 10 }}>
+                  THICKNESS (IN)
+                </label>
+                {typeof config.thicknessIn === 'number' ? (
+                  <button
+                    type="button"
+                    onClick={() => updateWithAutoPull((p) => ({ ...p, thicknessIn: undefined }))}
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      padding: 0,
+                      color: '#FF5500',
+                      fontSize: 10,
+                      fontWeight: 700,
+                      letterSpacing: '0.06em',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    AUTO ({estimatedThicknessIn.toFixed(1)}&quot;)
+                  </button>
+                ) : (
+                  <span className="micro-label" style={{ color: '#6B7280', fontSize: 10 }}>
+                    AUTO {estimatedThicknessIn.toFixed(1)}&quot;
+                  </span>
+                )}
+              </div>
+              <NumericInput
+                value={activeThicknessIn}
+                min={0.5}
+                max={6}
+                step={0.1}
+                showSteppers
+                suffix="IN"
+                ariaLabel="Steak thickness in inches"
+                onChange={(val) => updateWithAutoPull((p) => ({ ...p, thicknessIn: val }))}
+              />
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 7 }}>
+                {[1.5, 2.0, 2.5].map((inches) => {
+                  const active = Math.abs(activeThicknessIn - inches) < 0.05;
+                  return (
+                    <button
+                      key={inches}
+                      type="button"
+                      onClick={() => updateWithAutoPull((p) => ({ ...p, thicknessIn: inches }))}
+                      className="btn-press tabular-nums"
+                      style={{
+                        minHeight: 44,
+                        backgroundColor: active ? 'rgba(255, 85, 0, 0.16)' : '#151515',
+                        border: active ? '1px solid #FF5500' : '1px solid #2A2A2A',
+                        color: active ? '#FF5500' : '#9CA3AF',
+                        borderRadius: 10,
+                        fontSize: 12,
+                        fontWeight: 800,
+                      }}
+                    >
+                      {inches.toFixed(1)}&quot;
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div>
             <label className="micro-label" style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}>
@@ -700,7 +1062,7 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
               showSteppers
               suffix="°F"
               ariaLabel="Pit temperature"
-              onChange={(val) => setConfig((p) => ({ ...p, pitTempF: val }))}
+              onChange={(val) => updateWithAutoPull((p) => ({ ...p, pitTempF: val }))}
             />
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, marginTop: 7 }}>
               {[225, 250, 275, 325].map((presetPit) => {
@@ -709,7 +1071,7 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
                   <button
                     key={presetPit}
                     type="button"
-                    onClick={() => setConfig((p) => ({ ...p, pitTempF: presetPit }))}
+                    onClick={() => updateWithAutoPull((p) => ({ ...p, pitTempF: presetPit }))}
                     className="btn-press"
                     style={{
                       backgroundColor: active ? 'rgba(255, 85, 0, 0.16)' : '#151515',
@@ -823,52 +1185,54 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
               gap: 12,
             }}
           >
-            <div>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: 5,
-                }}
-              >
-                <label className="micro-label" style={{ color: '#6B7280', fontSize: 10 }}>
-                  THICKNESS (IN) &bull; {activeArchetype.toUpperCase()}
-                </label>
-                {typeof config.thicknessIn === 'number' ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfig((p) => ({ ...p, thicknessIn: undefined }))}
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      padding: 0,
-                      color: '#FF5500',
-                      fontSize: 10,
-                      fontWeight: 700,
-                      letterSpacing: '0.06em',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    RESET AUTO ({estimatedThicknessIn.toFixed(1)}&quot;)
-                  </button>
-                ) : (
-                  <span className="micro-label" style={{ color: '#6B7280', fontSize: 10 }}>
-                    AUTO {estimatedThicknessIn.toFixed(1)}&quot;
-                  </span>
-                )}
+            {config.cut !== 'thick_steak' && (
+              <div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: 5,
+                  }}
+                >
+                  <label className="micro-label" style={{ color: '#6B7280', fontSize: 10 }}>
+                    THICKNESS (IN) &bull; {activeArchetype.toUpperCase()}
+                  </label>
+                  {typeof config.thicknessIn === 'number' ? (
+                    <button
+                      type="button"
+                      onClick={() => updateWithAutoPull((p) => ({ ...p, thicknessIn: undefined }))}
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        padding: 0,
+                        color: '#FF5500',
+                        fontSize: 10,
+                        fontWeight: 700,
+                        letterSpacing: '0.06em',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      RESET AUTO ({estimatedThicknessIn.toFixed(1)}&quot;)
+                    </button>
+                  ) : (
+                    <span className="micro-label" style={{ color: '#6B7280', fontSize: 10 }}>
+                      AUTO {estimatedThicknessIn.toFixed(1)}&quot;
+                    </span>
+                  )}
+                </div>
+                <NumericInput
+                  value={activeThicknessIn}
+                  min={0.5}
+                  max={10}
+                  step={0.1}
+                  showSteppers
+                  suffix="IN"
+                  ariaLabel="Cut thickness in inches"
+                  onChange={(val) => updateWithAutoPull((p) => ({ ...p, thicknessIn: val }))}
+                />
               </div>
-              <NumericInput
-                value={activeThicknessIn}
-                min={0.5}
-                max={10}
-                step={0.1}
-                showSteppers
-                suffix="IN"
-                ariaLabel="Cut thickness in inches"
-                onChange={(val) => setConfig((p) => ({ ...p, thicknessIn: val }))}
-              />
-            </div>
+            )}
 
             <div>
               <label
@@ -1130,7 +1494,7 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
             </label>
             <NumericInput
               value={config.targetPullTempF}
-              min={135}
+              min={105}
               max={212}
               step={1}
               integer
@@ -1171,7 +1535,7 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
                 </span>
               </div>
             </div>
-            {previewPrediction.collagenTenderWindow && (
+            {!nonCollagenBeef && previewPrediction.collagenTenderWindow && (
               <div
                 className="micro-label"
                 style={{ color: '#9CA3AF', fontSize: 10 }}
@@ -1187,7 +1551,7 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
           </div>
         </div>
 
-        {previewPrediction.boilingPointWarning && (
+        {!nonCollagenBeef && previewPrediction.boilingPointWarning && (
           <div
             style={{
               marginTop: 10,
