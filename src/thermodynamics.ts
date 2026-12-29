@@ -14,6 +14,7 @@ import type {
   PitTempEvent,
   ProbeDefinition,
   ProbeTrackingMode,
+  SearMethod,
   SmokerCalibration,
   SurfacePrep,
   TelemetryLog,
@@ -493,40 +494,83 @@ export function getDonenessTargetFinalF(cut: MeatCut, doneness?: BeefDoneness): 
   return DONENESS_FINAL_TEMPS_F[d];
 }
 
-export function resolveReverseSear(config: CookConfig): { enabled: boolean; searMinutes: number } {
+export const SEAR_METHOD_LABELS: Record<SearMethod, string> = {
+  gas_grill: 'Gas Grill',
+  cast_iron: 'Cast Iron',
+  oven: '500°F Oven',
+};
+
+export const SEAR_METHOD_OPTIONS: { id: SearMethod; label: string }[] = [
+  { id: 'gas_grill', label: 'GAS GRILL' },
+  { id: 'cast_iron', label: 'CAST IRON' },
+  { id: 'oven', label: '500°F OVEN' },
+];
+
+const RECOMMENDED_SEAR_MINUTES: Partial<Record<MeatCut, Record<SearMethod, number>>> = {
+  rib_roast: { gas_grill: 5, cast_iron: 5, oven: 10 },
+  picanha: { gas_grill: 5, cast_iron: 4, oven: 8 },
+  beef_tenderloin: { gas_grill: 4, cast_iron: 4, oven: 8 },
+  tri_tip: { gas_grill: 5, cast_iron: 4, oven: 7 },
+  thick_steak: { gas_grill: 4, cast_iron: 3, oven: 6 },
+};
+
+export function getDefaultSearMethod(cut: MeatCut): SearMethod {
+  return cut === 'rib_roast' ? 'oven' : 'gas_grill';
+}
+
+export function getRecommendedSearMinutes(cut: MeatCut, method: SearMethod): number {
+  return RECOMMENDED_SEAR_MINUTES[cut]?.[method] ?? CUT_PROFILES[cut].defaultSearMinutes ?? 5;
+}
+
+export function resolveReverseSear(config: CookConfig): {
+  enabled: boolean;
+  searMinutes: number;
+  method: SearMethod;
+} {
   const profile = CUT_PROFILES[config.cut];
+  const method = config.searMethod ?? getDefaultSearMethod(config.cut);
   if (isNonCollagenBeefCut(config.cut)) {
     const enabled = config.reverseSear ?? (profile.defaultReverseSear ?? true);
     const searMinutes = enabled
-      ? Math.max(0, Math.round(config.searMinutes ?? profile.defaultSearMinutes ?? 5))
+      ? Math.max(0, Math.round(config.searMinutes ?? getRecommendedSearMinutes(config.cut, method)))
       : 0;
-    return { enabled: enabled && searMinutes > 0, searMinutes };
+    return { enabled: enabled && searMinutes > 0, searMinutes, method };
   }
   const enabled = Boolean(config.reverseSear) && (config.searMinutes ?? 0) > 0;
   return {
     enabled,
     searMinutes: enabled ? Math.max(0, Math.round(config.searMinutes ?? 0)) : 0,
+    method,
   };
 }
 
 /**
  * Estimates additional internal temperature pulse (°F) during high-heat reverse sear.
- * Thicker roasts absorb less core pulse (+2–4°F); thinner steaks/tri-tip absorb more (+4–6°F).
+ * Scales by cut thickness, sear method intensity, and sear duration.
  */
 export function computeSearPulseF(
   cut: MeatCut,
   thicknessIn?: number,
-  reverseSear?: boolean
+  reverseSear?: boolean,
+  searMethod?: SearMethod,
+  searMinutes?: number
 ): number {
   if (!isNonCollagenBeefCut(cut) || reverseSear === false) return 0;
   const L = thicknessIn ?? CUT_PROFILES[cut].refThicknessIn;
-  const raw = 6.9 - 0.85 * L;
-  return Math.round(Math.max(2, Math.min(6, raw)) * 10) / 10;
+  const base = Math.max(2, Math.min(6, 6.9 - 0.85 * L));
+  const method = searMethod ?? getDefaultSearMethod(cut);
+  const refMinutes = Math.max(1, getRecommendedSearMinutes(cut, getDefaultSearMethod(cut)));
+  const actualMinutes = Math.max(1, searMinutes ?? getRecommendedSearMinutes(cut, method));
+  const methodFactor = method === 'gas_grill' ? 0.9 : method === 'cast_iron' ? 1.08 : 1.0;
+  const durationFactor = Math.max(0.55, Math.min(1.45, Math.pow(actualMinutes / refMinutes, 0.55)));
+  return Math.round(Math.max(1.0, Math.min(7.0, base * methodFactor * durationFactor)) * 10) / 10;
 }
 
 export interface RecommendedPullOptions {
   doneness?: BeefDoneness;
   reverseSear?: boolean;
+  searMethod?: SearMethod;
+  searMinutes?: number;
   pitTempF?: number;
   weightLb?: number;
   thicknessIn?: number;
@@ -768,7 +812,13 @@ export function computeRecommendedPullTempF(
     const weightLb = options?.weightLb ?? profile.defaultWeightLb;
     const thicknessIn = options?.thicknessIn ?? estimateCutThicknessIn(cut, weightLb);
     const wrapStrategy = options?.wrapStrategy ?? profile.defaultWrap;
-    const searPulseF = computeSearPulseF(cut, thicknessIn, effectiveReverseSear);
+    const searPulseF = computeSearPulseF(
+      cut,
+      thicknessIn,
+      effectiveReverseSear,
+      options?.searMethod,
+      options?.searMinutes
+    );
 
     const syntheticBase: CookConfig = {
       category: 'beef',
@@ -814,15 +864,23 @@ export function computeRecommendedPullTempF(
 export function computeDonenessBreakdown(config: CookConfig): DonenessBreakdown {
   const doneness: BeefDoneness = config.doneness ?? 'medium_rare';
   const finalTargetF = getDonenessTargetFinalF(config.cut, doneness);
-  const { enabled: reverseSearEnabled, searMinutes } = resolveReverseSear(config);
+  const { enabled: reverseSearEnabled, searMinutes, method: searMethod } = resolveReverseSear(config);
   const thicknessIn = resolveEffectiveThicknessIn(config);
-  const searPulseF = computeSearPulseF(config.cut, thicknessIn, reverseSearEnabled);
+  const searPulseF = computeSearPulseF(
+    config.cut,
+    thicknessIn,
+    reverseSearEnabled,
+    searMethod,
+    searMinutes
+  );
   const recommendedPullTempF = computeRecommendedPullTempF(
     config.cut,
     config.environment.altitudeFt,
     {
       doneness,
       reverseSear: reverseSearEnabled,
+      searMethod,
+      searMinutes,
       pitTempF: config.pitTempF,
       weightLb: config.weightLb,
       thicknessIn,
@@ -1209,10 +1267,16 @@ export function predictCook(cook: ActiveCook, nowMs: number = Date.now()): CookP
   );
 
   const boilF = computeLocalBoilingPointF(cook.config.environment.altitudeFt);
-  const { enabled: reverseSearEnabled, searMinutes } = resolveReverseSear(cook.config);
+  const { enabled: reverseSearEnabled, searMinutes, method: searMethod } = resolveReverseSear(cook.config);
   const nonCollagenBeef = isNonCollagenBeefCut(cook.config.cut);
   const searPulseF = nonCollagenBeef
-    ? computeSearPulseF(cook.config.cut, estimatedThicknessIn, reverseSearEnabled)
+    ? computeSearPulseF(
+        cook.config.cut,
+        estimatedThicknessIn,
+        reverseSearEnabled,
+        searMethod,
+        searMinutes
+      )
     : 0;
   const donenessTargetFinalF = nonCollagenBeef
     ? getDonenessTargetFinalF(cook.config.cut, cook.config.doneness)
@@ -1220,6 +1284,8 @@ export function predictCook(cook: ActiveCook, nowMs: number = Date.now()): CookP
   const recPullF = computeRecommendedPullTempF(cook.config.cut, cook.config.environment.altitudeFt, {
     doneness: cook.config.doneness,
     reverseSear: reverseSearEnabled,
+    searMethod,
+    searMinutes,
     pitTempF: cook.config.pitTempF,
     weightLb: cook.config.weightLb,
     thicknessIn: estimatedThicknessIn,

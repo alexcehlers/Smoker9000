@@ -203,4 +203,33 @@ describe('buildCookTimeline & formatShareableTimelineText', () => {
       'serve',
     ]);
   });
+
+  it('includes Gas Grill sear method label and 5m duration in timeline and SMS export', () => {
+    const nowMs = Date.UTC(2026, 11, 29, 12, 0, 0);
+    const ribGasCfg = makeConfig({
+      cut: 'rib_roast',
+      wrapStrategy: 'bare',
+      weightLb: 9.0,
+      pitTempF: 250,
+      restMinutes: 35,
+      doneness: 'medium_rare',
+      reverseSear: true,
+      searMethod: 'gas_grill',
+      searMinutes: 5,
+      targetPullTempF: 122,
+    });
+    const ribPred = previewConfigPrediction(ribGasCfg, DEFAULT_CALIBRATION, nowMs);
+    const tl = buildCookTimeline(ribGasCfg, ribPred, {
+      mode: 'start_now',
+      targetTimeMs: nowMs,
+      nowMs,
+    });
+    const searMilestone = tl.milestones.find((m) => m.kind === 'reverse_sear');
+    expect(searMilestone?.detail).toContain('Gas Grill');
+    expect(searMilestone?.detail).toContain('5m');
+
+    const sms = formatShareableTimelineText(ribGasCfg, tl, ribPred);
+    expect(sms).toContain('Gas Grill');
+    expect(sms).toContain('5m Gas Grill sear');
+  });
 });

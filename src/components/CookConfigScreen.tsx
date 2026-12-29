@@ -25,12 +25,15 @@ import {
 import {
   CUT_PROFILES,
   CUTS_BY_CATEGORY,
+  SEAR_METHOD_OPTIONS,
   computeDonenessBreakdown,
   computeLocalBoilingPointF,
   computeRecommendedPullTempF,
   estimateCutThicknessIn,
   getAttributeOptionsForCut,
+  getDefaultSearMethod,
   getDonenessTargetFinalF,
+  getRecommendedSearMinutes,
   hasTreatmentAttribute,
   isNonCollagenBeefCut,
   previewConfigPrediction,
@@ -45,6 +48,7 @@ import type {
   EnvironmentConditions,
   MeatCategory,
   MeatCut,
+  SearMethod,
   SmokerCalibration,
   SurfacePrep,
   WrapStrategy,
@@ -72,7 +76,9 @@ function buildDefaultConfig(
   const nonCollagenBeef = isNonCollagenBeefCut(cut);
   const doneness: BeefDoneness | undefined = nonCollagenBeef ? 'medium_rare' : undefined;
   const reverseSear = nonCollagenBeef ? (profile.defaultReverseSear ?? true) : undefined;
-  const searMinutes = nonCollagenBeef ? (profile.defaultSearMinutes ?? 5) : undefined;
+  const searMethod: SearMethod | undefined = nonCollagenBeef ? getDefaultSearMethod(cut) : undefined;
+  const searMinutes =
+    nonCollagenBeef && searMethod ? getRecommendedSearMinutes(cut, searMethod) : undefined;
   return {
     category: profile.category,
     cut,
@@ -86,10 +92,12 @@ function buildDefaultConfig(
     restMinutes: profile.defaultRestMinutes,
     wrapTriggerTempF: 165,
     environment: env,
-    ...(nonCollagenBeef ? { doneness, reverseSear, searMinutes } : {}),
+    ...(nonCollagenBeef ? { doneness, reverseSear, searMethod, searMinutes } : {}),
     targetPullTempF: computeRecommendedPullTempF(cut, env.altitudeFt, {
       doneness,
       reverseSear,
+      searMethod,
+      searMinutes,
       pitTempF: profile.defaultPitTempF,
       weightLb: profile.defaultWeightLb,
       wrapStrategy: profile.defaultWrap,
@@ -109,6 +117,8 @@ function computeConfigRecPull(cfg: CookConfig): number {
   return computeRecommendedPullTempF(cfg.cut, cfg.environment.altitudeFt, {
     doneness: cfg.doneness,
     reverseSear: resolved.enabled,
+    searMethod: resolved.method,
+    searMinutes: resolved.searMinutes,
     pitTempF: cfg.pitTempF,
     weightLb: cfg.weightLb,
     thicknessIn: cfg.thicknessIn,
@@ -202,7 +212,11 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
     const isRoastSteak = isNonCollagenBeefCut(nextCut);
     const doneness: BeefDoneness | undefined = isRoastSteak ? 'medium_rare' : undefined;
     const reverseSear = isRoastSteak ? (profile.defaultReverseSear ?? true) : undefined;
-    const searMinutes = isRoastSteak ? (profile.defaultSearMinutes ?? 5) : undefined;
+    const searMethod: SearMethod | undefined = isRoastSteak
+      ? getDefaultSearMethod(nextCut)
+      : undefined;
+    const searMinutes =
+      isRoastSteak && searMethod ? getRecommendedSearMinutes(nextCut, searMethod) : undefined;
     setConfig((prev) => ({
       ...prev,
       category,
@@ -218,10 +232,13 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
       thicknessIn: undefined,
       doneness,
       reverseSear,
+      searMethod,
       searMinutes,
       targetPullTempF: computeRecommendedPullTempF(nextCut, prev.environment.altitudeFt, {
         doneness,
         reverseSear,
+        searMethod,
+        searMinutes,
         pitTempF: profile.defaultPitTempF,
         weightLb: profile.defaultWeightLb,
         wrapStrategy: profile.defaultWrap,
@@ -241,7 +258,11 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
         ? (prev.doneness ?? 'medium_rare')
         : undefined;
       const reverseSear = isRoastSteak ? (profile.defaultReverseSear ?? true) : undefined;
-      const searMinutes = isRoastSteak ? (profile.defaultSearMinutes ?? 5) : undefined;
+      const searMethod: SearMethod | undefined = isRoastSteak
+        ? getDefaultSearMethod(cut)
+        : undefined;
+      const searMinutes =
+        isRoastSteak && searMethod ? getRecommendedSearMinutes(cut, searMethod) : undefined;
       return {
         ...prev,
         cut,
@@ -256,10 +277,13 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
         thicknessIn: undefined,
         doneness,
         reverseSear,
+        searMethod,
         searMinutes,
         targetPullTempF: computeRecommendedPullTempF(cut, prev.environment.altitudeFt, {
           doneness,
           reverseSear,
+          searMethod,
+          searMinutes,
           pitTempF: profile.defaultPitTempF,
           weightLb: profile.defaultWeightLb,
           wrapStrategy: profile.defaultWrap,
@@ -923,27 +947,80 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
             </button>
 
             {resolvedSear.enabled && (
-              <div>
-                <label
-                  className="micro-label"
-                  style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}
-                >
-                  SEAR DURATION (MIN)
-                </label>
-                <NumericInput
-                  value={config.searMinutes ?? CUT_PROFILES[config.cut].defaultSearMinutes ?? 5}
-                  min={1}
-                  max={30}
-                  step={1}
-                  integer
-                  showSteppers
-                  suffix="M"
-                  ariaLabel="Reverse sear duration in minutes"
-                  onChange={(val) =>
-                    updateWithAutoPull((p) => ({ ...p, reverseSear: true, searMinutes: val }), true)
-                  }
-                />
-              </div>
+              <>
+                <div>
+                  <label
+                    className="micro-label"
+                    style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}
+                  >
+                    SEAR METHOD
+                  </label>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                      gap: 6,
+                    }}
+                  >
+                    {SEAR_METHOD_OPTIONS.map((opt) => {
+                      const active = resolvedSear.method === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            updateWithAutoPull(
+                              (p) => ({
+                                ...p,
+                                reverseSear: true,
+                                searMethod: opt.id,
+                                searMinutes: getRecommendedSearMinutes(p.cut, opt.id),
+                              }),
+                              true
+                            )
+                          }
+                          className="btn-press"
+                          style={{
+                            minHeight: 44,
+                            backgroundColor: active ? 'rgba(255, 85, 0, 0.16)' : '#151515',
+                            border: active ? '1.5px solid #FF5500' : '1px solid #2E2E2E',
+                            color: active ? '#FFFFFF' : '#9CA3AF',
+                            borderRadius: 11,
+                            padding: '6px 4px',
+                            fontSize: 10,
+                            fontWeight: 800,
+                            letterSpacing: '0.04em',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    className="micro-label"
+                    style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}
+                  >
+                    SEAR DURATION (MIN)
+                  </label>
+                  <NumericInput
+                    value={resolvedSear.searMinutes}
+                    min={1}
+                    max={30}
+                    step={1}
+                    integer
+                    showSteppers
+                    suffix="M"
+                    ariaLabel="Reverse sear duration in minutes"
+                    onChange={(val) =>
+                      updateWithAutoPull((p) => ({ ...p, reverseSear: true, searMinutes: val }), true)
+                    }
+                  />
+                </div>
+              </>
             )}
           </div>
         </section>

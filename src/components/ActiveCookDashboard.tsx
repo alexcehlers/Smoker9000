@@ -30,7 +30,10 @@ import {
 } from '../reminders';
 import {
   CUT_PROFILES,
+  SEAR_METHOD_LABELS,
+  SEAR_METHOD_OPTIONS,
   getProbeQuickLabels,
+  getRecommendedSearMinutes,
   isNonCollagenBeefCut,
   predictCook,
   resolveReverseSear,
@@ -40,6 +43,7 @@ import {
 import type {
   ActiveCook,
   ProbeTrackingMode,
+  SearMethod,
   TelemetryLog,
   WrapStrategy,
 } from '../types';
@@ -71,6 +75,9 @@ interface ActiveCookDashboardProps {
     targetPullTempF?: number;
     restMinutes?: number;
     startedAt?: number;
+    reverseSear?: boolean;
+    searMethod?: SearMethod;
+    searMinutes?: number;
   }) => void;
   onFinishCook: (notes: string) => void;
   onCancelCook: () => void;
@@ -624,8 +631,15 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
               <PackageCheck size={13} />
               {cook.actualWrap ? `✓ ${activeWrapLabel}` : activeWrapLabel}
             </button>
-          ) : resolvedSear.enabled ? (
-            <div
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setStartTimeDraft(formatNowHHMM(cook.startedAt));
+                setConfirmDiscardInManage(false);
+                setManageModalOpen(true);
+              }}
+              className="btn-press"
               style={{
                 backgroundColor: 'rgba(18, 18, 18, 0.3)',
                 border: '1px solid rgba(255, 255, 255, 0.35)',
@@ -637,9 +651,11 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
                 letterSpacing: '0.05em',
               }}
             >
-              SEAR {resolvedSear.searMinutes}M
-            </div>
-          ) : null}
+              {resolvedSear.enabled
+                ? `${SEAR_METHOD_LABELS[resolvedSear.method].toUpperCase()} ${resolvedSear.searMinutes}M`
+                : 'SEAR OFF'}
+            </button>
+          )}
         </div>
       </section>
 
@@ -936,8 +952,10 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
               }}
             >
               After <strong style={{ color: '#FFFFFF', textDecoration: 'underline' }}>{cook.config.restMinutes}m rest</strong>
-              {resolvedSear.enabled ? ` + ${resolvedSear.searMinutes}m sear` : ''} &bull;{' '}
-              {resolvedSear.enabled ? 'Final' : 'Peak'} ~{Math.round(prediction.estimatedPeakTempF)}°F
+              {resolvedSear.enabled
+                ? ` + ${resolvedSear.searMinutes}m ${SEAR_METHOD_LABELS[resolvedSear.method].toLowerCase()}`
+                : ''}{' '}
+              &bull; {resolvedSear.enabled ? 'Final' : 'Peak'} ~{Math.round(prediction.estimatedPeakTempF)}°F
             </button>
           </div>
         </div>
@@ -1819,9 +1837,39 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
                 />
               </div>
               <div>
-                <label className="micro-label" style={{ color: '#9CA3AF', display: 'block', marginBottom: 4 }}>
-                  TARGET PULL (°F)
-                </label>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 4,
+                    marginBottom: 4,
+                  }}
+                >
+                  <label className="micro-label" style={{ color: '#9CA3AF' }}>
+                    TARGET PULL (°F)
+                  </label>
+                  {nonCollagenBeef &&
+                    cook.config.targetPullTempF !== prediction.recommendedPullTempF && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateActiveConfig({ targetPullTempF: prediction.recommendedPullTempF })
+                        }
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          padding: 0,
+                          color: '#FF5500',
+                          fontSize: 10,
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        REC {prediction.recommendedPullTempF}°
+                      </button>
+                    )}
+                </div>
                 <NumericInput
                   value={cook.config.targetPullTempF}
                   min={105}
@@ -1865,6 +1913,122 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
                 />
               </div>
             </div>
+
+            {/* Reverse Sear Controls (non-collagen beef) */}
+            {nonCollagenBeef && (
+              <div
+                style={{
+                  backgroundColor: '#131313',
+                  border: '1px solid #2A2A2A',
+                  borderRadius: 12,
+                  padding: 10,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div className="micro-label" style={{ color: '#9CA3AF' }}>
+                  REVERSE SEAR
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateActiveConfig({
+                      reverseSear: !resolvedSear.enabled,
+                      searMinutes:
+                        !resolvedSear.enabled && (cook.config.searMinutes ?? 0) <= 0
+                          ? getRecommendedSearMinutes(cook.config.cut, resolvedSear.method)
+                          : cook.config.searMinutes,
+                    })
+                  }
+                  className="btn-press"
+                  style={{
+                    width: '100%',
+                    minHeight: 44,
+                    backgroundColor: resolvedSear.enabled ? 'rgba(255, 85, 0, 0.14)' : '#1B1B1B',
+                    border: resolvedSear.enabled ? '1.5px solid #FF5500' : '1px solid #2E2E2E',
+                    borderRadius: 10,
+                    padding: '8px 12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    color: '#FFFFFF',
+                    fontSize: 12,
+                    fontWeight: 800,
+                    letterSpacing: '0.05em',
+                  }}
+                >
+                  <span>REVERSE SEAR FINISH</span>
+                  <span style={{ color: resolvedSear.enabled ? '#FF5500' : '#6B7280' }}>
+                    {resolvedSear.enabled ? `ON • ${resolvedSear.searMinutes}M` : 'OFF'}
+                  </span>
+                </button>
+
+                {resolvedSear.enabled && (
+                  <>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                        gap: 6,
+                      }}
+                    >
+                      {SEAR_METHOD_OPTIONS.map((opt) => {
+                        const active = resolvedSear.method === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              onUpdateActiveConfig({
+                                reverseSear: true,
+                                searMethod: opt.id,
+                                searMinutes: getRecommendedSearMinutes(cook.config.cut, opt.id),
+                              })
+                            }
+                            className="btn-press"
+                            style={{
+                              minHeight: 44,
+                              backgroundColor: active ? 'rgba(255, 85, 0, 0.16)' : '#1B1B1B',
+                              border: active ? '1.5px solid #FF5500' : '1px solid #2E2E2E',
+                              borderRadius: 10,
+                              color: active ? '#FFFFFF' : '#9CA3AF',
+                              fontSize: 10,
+                              fontWeight: 800,
+                              letterSpacing: '0.04em',
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div>
+                      <label
+                        className="micro-label"
+                        style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 4 }}
+                      >
+                        SEAR DURATION (MIN)
+                      </label>
+                      <NumericInput
+                        value={resolvedSear.searMinutes}
+                        min={1}
+                        max={30}
+                        step={1}
+                        integer
+                        showSteppers
+                        suffix="M"
+                        ariaLabel="Edit reverse sear duration in minutes"
+                        onChange={(val) =>
+                          onUpdateActiveConfig({ reverseSear: true, searMinutes: val })
+                        }
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Manage Probes */}
             <div

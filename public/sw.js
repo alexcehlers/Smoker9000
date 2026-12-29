@@ -1,4 +1,4 @@
-const CACHE_NAME = 'smoker9000-v6';
+const CACHE_NAME = 'smoker9000-v7';
 const APP_SHELL = [
   './',
   './index.html',

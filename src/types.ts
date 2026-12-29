@@ -19,6 +19,8 @@ export type MeatCut =
 
 export type BeefDoneness = 'rare' | 'medium_rare' | 'medium' | 'medium_well';
 
+export type SearMethod = 'gas_grill' | 'cast_iron' | 'oven';
+
 export type CutAttribute =
   | 'prime'
   | 'choice'
@@ -68,6 +70,7 @@ export interface CookConfig {
   surfacePrep?: SurfacePrep;
   doneness?: BeefDoneness;
   reverseSear?: boolean;
+  searMethod?: SearMethod;
   searMinutes?: number;
 }
 

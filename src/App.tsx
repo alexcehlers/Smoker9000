@@ -35,6 +35,7 @@ import type {
   CookConfig,
   EnvironmentConditions,
   ProbeTrackingMode,
+  SearMethod,
   SmokerCalibration,
   WrapStrategy,
 } from './types';
@@ -390,6 +391,9 @@ export const App: React.FC = () => {
     targetPullTempF?: number;
     restMinutes?: number;
     startedAt?: number;
+    reverseSear?: boolean;
+    searMethod?: SearMethod;
+    searMinutes?: number;
   }) => {
     if (!activeCook) return;
     const nextStartedAt = patch.startedAt ?? activeCook.startedAt;
@@ -410,6 +414,9 @@ export const App: React.FC = () => {
         weightLb: patch.weightLb ?? activeCook.config.weightLb,
         targetPullTempF: patch.targetPullTempF ?? activeCook.config.targetPullTempF,
         restMinutes: patch.restMinutes ?? activeCook.config.restMinutes,
+        ...(patch.reverseSear !== undefined ? { reverseSear: patch.reverseSear } : {}),
+        ...(patch.searMethod !== undefined ? { searMethod: patch.searMethod } : {}),
+        ...(patch.searMinutes !== undefined ? { searMinutes: patch.searMinutes } : {}),
       },
     });
   };

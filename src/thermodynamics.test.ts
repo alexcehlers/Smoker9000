@@ -891,4 +891,70 @@ describe('thermodynamics engine', () => {
     expect(formatRelativeSyncTime(nowMs - 3 * 3_600_000, nowMs)).toBe('Synced 3h ago');
     expect(formatRelativeSyncTime(nowMs - 72 * 3_600_000, nowMs)).toBe('Synced 3d ago');
   });
+
+  it('scales searPulseF and completion ETA by sear method and duration (fast gas grill vs oven)', () => {
+    const startMs = 1_700_000_000_000;
+
+    // Monotonic scaling with searMinutes
+    const p4 = computeSearPulseF('rib_roast', 5.2, true, 'gas_grill', 4);
+    const p10 = computeSearPulseF('rib_roast', 5.2, true, 'oven', 10);
+    const p15 = computeSearPulseF('rib_roast', 5.2, true, 'oven', 15);
+    expect(p4).toBeLessThan(p10);
+    expect(p10).toBeLessThan(p15);
+
+    // Fast 5m gas grill sear vs 10m oven sear on rib_roast
+    const gasGrillPulse = computeSearPulseF('rib_roast', 5.2, true, 'gas_grill', 5);
+    const ovenPulse = computeSearPulseF('rib_roast', 5.2, true, 'oven', 10);
+    expect(gasGrillPulse).toBeLessThan(ovenPulse);
+
+    const pullGasGrill = computeRecommendedPullTempF('rib_roast', 0, {
+      doneness: 'medium_rare',
+      reverseSear: true,
+      searMethod: 'gas_grill',
+      searMinutes: 5,
+    });
+    const pullOven = computeRecommendedPullTempF('rib_roast', 0, {
+      doneness: 'medium_rare',
+      reverseSear: true,
+      searMethod: 'oven',
+      searMinutes: 10,
+    });
+    expect(pullGasGrill).toBeGreaterThanOrEqual(pullOven);
+
+    const gasPred = previewConfigPrediction(
+      makeBaseConfig({
+        cut: 'rib_roast',
+        wrapStrategy: 'bare',
+        weightLb: 9.0,
+        pitTempF: 250,
+        restMinutes: 35,
+        doneness: 'medium_rare',
+        reverseSear: true,
+        searMethod: 'gas_grill',
+        searMinutes: 5,
+        targetPullTempF: pullGasGrill,
+      }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+    const ovenPred = previewConfigPrediction(
+      makeBaseConfig({
+        cut: 'rib_roast',
+        wrapStrategy: 'bare',
+        weightLb: 9.0,
+        pitTempF: 250,
+        restMinutes: 35,
+        doneness: 'medium_rare',
+        reverseSear: true,
+        searMethod: 'oven',
+        searMinutes: 10,
+        targetPullTempF: pullOven,
+      }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+    expect(gasPred.projectedCompletionAt - gasPred.projectedSearAt!).toBe(5 * 60_000);
+    expect(ovenPred.projectedCompletionAt - ovenPred.projectedSearAt!).toBe(10 * 60_000);
+    expect(gasPred.searPulseF!).toBeLessThan(ovenPred.searPulseF!);
+  });
 });

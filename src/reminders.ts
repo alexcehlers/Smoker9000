@@ -1,4 +1,9 @@
-import { CUT_PROFILES, isNonCollagenBeefCut, resolveReverseSear } from './thermodynamics';
+import {
+  CUT_PROFILES,
+  SEAR_METHOD_LABELS,
+  isNonCollagenBeefCut,
+  resolveReverseSear,
+} from './thermodynamics';
 import type { ActiveCook, CookConfig, CookPrediction } from './types';
 
 export type TimelineMode = 'start_now' | 'serve_at';
@@ -182,7 +187,7 @@ export function buildCookTimeline(
       kind: 'reverse_sear',
       label: 'Reverse Sear',
       timestampMs: searStartMs,
-      detail: `${reverseSearMinutes}m high-heat sear${pulseSuffix} • Final ~${Math.round(prediction.estimatedPeakTempF)}°F`,
+      detail: `${SEAR_METHOD_LABELS[resolvedSear.method]} • ${reverseSearMinutes}m${pulseSuffix} • Final ~${Math.round(prediction.estimatedPeakTempF)}°F`,
     });
   }
 
@@ -234,8 +239,9 @@ export function formatShareableTimelineText(
 
   if (prediction) {
     if (timeline.reverseSearMinutes > 0) {
+      const searLabel = SEAR_METHOD_LABELS[resolveReverseSear(config).method];
       lines.push(
-        `Target Pull: ${config.targetPullTempF}°F | Final Target: ~${Math.round(prediction.estimatedPeakTempF)}°F (${timeline.reverseSearMinutes}m sear) | Serve: ${formatTimelineStamp(timeline.serveMs, refMs)}`
+        `Target Pull: ${config.targetPullTempF}°F | Final Target: ~${Math.round(prediction.estimatedPeakTempF)}°F (${timeline.reverseSearMinutes}m ${searLabel} sear) | Serve: ${formatTimelineStamp(timeline.serveMs, refMs)}`
       );
     } else {
       lines.push(
@@ -299,9 +305,10 @@ export function generateCookIcs(cook: ActiveCook, prediction: CookPrediction): s
   const serveStart = formatIcsUtc(prediction.projectedCompletionAt);
   const serveEnd = formatIcsUtc(prediction.projectedCompletionAt + 30 * 60_000);
 
-  const { enabled: searOn, searMinutes } = resolveReverseSear(cook.config);
+  const { enabled: searOn, searMinutes, method: searMethod } = resolveReverseSear(cook.config);
+  const searMethodLabel = SEAR_METHOD_LABELS[searMethod];
   const restSearLabel = searOn
-    ? `${cook.config.restMinutes} min rest + ${searMinutes} min sear`
+    ? `${cook.config.restMinutes} min rest + ${searMinutes} min ${searMethodLabel} sear`
     : `${cook.config.restMinutes} min`;
   const summaryPull = `PULL FROM PIT: ${cutLabel} (${cook.config.targetPullTempF}°F)`;
   const descPull =
@@ -311,7 +318,7 @@ export function generateCookIcs(cook: ActiveCook, prediction: CookPrediction): s
 
   const summaryServe = `READY TO SERVE: ${cutLabel}`;
   const descServe =
-    `Meat Master Completion\\n${searOn ? `Rest (${cook.config.restMinutes} min) + Reverse Sear (${searMinutes} min)` : `Rest complete (${cook.config.restMinutes} min)`}. Time to slice & serve!`;
+    `Meat Master Completion\\n${searOn ? `Rest (${cook.config.restMinutes} min) + Reverse Sear (${searMinutes} min ${searMethodLabel})` : `Rest complete (${cook.config.restMinutes} min)`}. Time to slice & serve!`;
 
   const lines = [
     'BEGIN:VCALENDAR',
@@ -383,9 +390,9 @@ export function buildGoogleCalendarUrl(
       ? `Pull ${cutLabel} from Pit (${cook.config.targetPullTempF}°F)`
       : `Serve ${cutLabel} (Rest Complete)`;
 
-  const { enabled: searOn, searMinutes } = resolveReverseSear(cook.config);
+  const { enabled: searOn, searMinutes, method: searMethod } = resolveReverseSear(cook.config);
   const restSearText = searOn
-    ? `${cook.config.restMinutes} min + ${searMinutes}m sear`
+    ? `${cook.config.restMinutes} min + ${searMinutes}m ${SEAR_METHOD_LABELS[searMethod]} sear`
     : `${cook.config.restMinutes} min`;
   const details =
     kind === 'pull'
@@ -407,9 +414,9 @@ export async function shareOrCopyCookReminder(
   prediction: CookPrediction
 ): Promise<'shared' | 'copied'> {
   const cutLabel = CUT_PROFILES[cook.config.cut].label;
-  const { enabled: searOn, searMinutes } = resolveReverseSear(cook.config);
+  const { enabled: searOn, searMinutes, method: searMethod } = resolveReverseSear(cook.config);
   const restSearNote = searOn
-    ? `${cook.config.restMinutes}m rest + ${searMinutes}m sear`
+    ? `${cook.config.restMinutes}m rest + ${searMinutes}m ${SEAR_METHOD_LABELS[searMethod]} sear`
     : `${cook.config.restMinutes}m rest`;
   const text =
     `🔥 ${cutLabel} (${cook.config.weightLb} lb)\n` +

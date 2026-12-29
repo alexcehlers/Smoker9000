@@ -132,6 +132,7 @@ function mergeSameActiveCook(
     ...newer.config,
     doneness: newer.config.doneness ?? older.config.doneness,
     reverseSear: newer.config.reverseSear ?? older.config.reverseSear,
+    searMethod: newer.config.searMethod ?? older.config.searMethod,
     searMinutes: newer.config.searMinutes ?? older.config.searMinutes,
   };
 

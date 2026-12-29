@@ -177,6 +177,7 @@ describe('mergeBackupPayloads', () => {
         wrapStrategy: 'bare',
         doneness: 'medium_rare',
         reverseSear: false,
+        searMethod: 'gas_grill',
         searMinutes: 8,
       },
     };
@@ -210,6 +211,7 @@ describe('mergeBackupPayloads', () => {
 
     expect(merged.activeCook?.config.doneness).toBe('medium_rare');
     expect(merged.activeCook?.config.reverseSear).toBe(false);
+    expect(merged.activeCook?.config.searMethod).toBe('gas_grill');
     expect(merged.activeCook?.config.searMinutes).toBe(8);
   });
 });
