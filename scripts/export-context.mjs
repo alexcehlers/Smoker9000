@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -260,7 +260,68 @@ function main() {
     ['## Tracked Directory Tree', '', '```text', buildTreeLines(trackedFiles), '```'].join('\n')
   );
 
+  function extractCutProfilesSummary() {
+    const thermoPath = path.join(REPO_ROOT, 'src', 'thermodynamics.ts');
+    const typesPath = path.join(REPO_ROOT, 'src', 'types.ts');
+    if (!fs.existsSync(thermoPath)) return null;
+
+    const thermoSrc = fs.readFileSync(thermoPath, 'utf8');
+    const blockMatch = thermoSrc.match(
+      /export\s+const\s+CUT_PROFILES[^=]*=\s*\{([\s\S]*?)\n\};/
+    );
+    if (!blockMatch) return null;
+
+    const entryRe = /\b([a-z_]+)\s*:\s*\{([\s\S]*?)\n\s*\},/g;
+    const rows = [];
+    let match;
+    while ((match = entryRe.exec(blockMatch[1])) !== null) {
+      const id = match[1];
+      const body = match[2];
+      const str = (key) => (body.match(new RegExp(`${key}\\s*:\\s*'([^']*)'`)) || [])[1] ?? '';
+      const num = (key) => (body.match(new RegExp(`${key}\\s*:\\s*(-?\\d+(?:\\.\\d+)?)`)) || [])[1] ?? '';
+      const bool = (key) => (body.match(new RegExp(`${key}\\s*:\\s*(true|false)`)) || [])[1] ?? '';
+      rows.push(
+        `| \`${id}\` | ${str('category')} | ${str('label')} | ${num('defaultWeightLb')} | ${num('defaultPitTempF')} | ${num('seaLevelPullTempF')} | ${str('defaultWrap')} | ${num('defaultRestMinutes')} | ${bool('isCollagenHeavy') === 'true' ? 'yes' : 'no'} | ${num('geometryFactor')} / ${num('baseK')} / ${num('stallIntensity')} |`
+      );
+    }
+    if (rows.length === 0) return null;
+
+    const lines = [
+      '## Cut Profiles Summary',
+      '',
+      '| Cut ID | Category | Label | Wt (lb) | Pit (°F) | Pull SL (°F) | Wrap | Rest (m) | Collagen | Geom / baseK / Stall |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      ...rows,
+    ];
+
+    if (fs.existsSync(typesPath)) {
+      const typesSrc = fs.readFileSync(typesPath, 'utf8');
+      const extractUnion = (name) => {
+        const m = typesSrc.match(new RegExp(`export\\s+type\\s+${name}\\s*=\\s*([^;]+);`));
+        if (!m) return null;
+        return m[1]
+          .split('|')
+          .map((s) => s.trim().replace(/^'|'$/g, ''))
+          .filter(Boolean)
+          .join(', ');
+      };
+      const attrs = extractUnion('CutAttribute');
+      const wraps = extractUnion('WrapStrategy');
+      const meta = [];
+      if (attrs) meta.push(`- **Attributes:** ${attrs}`);
+      if (wraps) meta.push(`- **Wrap Strategies:** ${wraps}`);
+      if (meta.length > 0) lines.push('', ...meta);
+    }
+
+    return lines.join('\n').slice(0, 3000);
+  }
+
   sections.push(['## Routes, Screens & Services', '', extractRoutesAndServices(trackedFiles)].join('\n'));
+
+  const cutProfilesSummary = extractCutProfilesSummary();
+  if (cutProfilesSummary) {
+    sections.push(cutProfilesSummary);
+  }
 
   sections.push(
     [
@@ -321,11 +382,165 @@ function main() {
     `[context:sync] Wrote ${path.relative(REPO_ROOT, LOCAL_OUT)} (${byteSize} bytes, ${trackedFiles.length} tracked files)`
   );
 
+function runGdrive(args) {
+  const res =
+    process.platform === 'win32'
+      ? spawnSync('cmd.exe', ['/d', '/s', '/c', 'gdrive', ...args], {
+          cwd: REPO_ROOT,
+          encoding: 'utf8',
+          timeout: 20000,
+        })
+      : spawnSync('gdrive', args, {
+          cwd: REPO_ROOT,
+          encoding: 'utf8',
+          timeout: 20000,
+        });
+  if (res.error) return { ok: false, stdout: '', stderr: res.error.message };
+  if (res.status !== 0) {
+    return { ok: false, stdout: (res.stdout || '').trim(), stderr: (res.stderr || '').trim() };
+  }
+  return { ok: true, stdout: (res.stdout || '').trim(), stderr: (res.stderr || '').trim() };
+}
+
+function parseGdriveId(text) {
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed) && parsed[0]?.id) return parsed[0].id;
+    if (parsed?.id) return parsed.id;
+  } catch {
+    // Not JSON; fall through to text regex
+  }
+  const match = text.match(/\(ID:\s*([A-Za-z0-9_-]+)\)/);
+  return match ? match[1] : null;
+}
+
+function readGdriveCache(cachePath) {
+  try {
+    if (!fs.existsSync(cachePath)) return {};
+    return JSON.parse(fs.readFileSync(cachePath, 'utf8')) || {};
+  } catch {
+    return {};
+  }
+}
+
+function writeGdriveCache(cachePath, data) {
+  try {
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    fs.writeFileSync(cachePath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  } catch {
+    // Non-fatal cache write failure
+  }
+}
+
+function syncViaGdriveCli({ folderName, fileName, localFilePath, cachePath }) {
+  const cached = readGdriveCache(cachePath);
+  if (cached.fileId) {
+    const updateRes = runGdrive([
+      'mutate',
+      'update',
+      cached.fileId,
+      localFilePath,
+      '--mime-type',
+      'text/markdown',
+    ]);
+    if (updateRes.ok) {
+      console.log(
+        `[context:sync] Updated Google Drive via gdrive: ${folderName}/${fileName} (ID: ${cached.fileId})`
+      );
+      return;
+    }
+    const errText = updateRes.stderr || updateRes.stdout || 'non-zero exit';
+    if (/404|not found|File not found/i.test(errText)) {
+      console.log(`[context:sync] Cached Drive ID not found; re-resolving ${folderName}/${fileName}...`);
+    } else {
+      console.warn(`[context:sync] Warning: gdrive update skipped (non-fatal): ${errText.split('\n')[0]}`);
+      return;
+    }
+  }
+
+  let folderId = cached.folderId || null;
+  if (!folderId) {
+    const folderSearch = runGdrive(['readonly', 'search', '--name-exact', folderName, '--json']);
+    if (!folderSearch.ok) {
+      console.log(
+        `[context:sync] gdrive CLI unavailable or failed; skipped Drive upload (${(folderSearch.stderr || 'non-zero exit').split('\n')[0]}).`
+      );
+      return;
+    }
+    folderId = parseGdriveId(folderSearch.stdout);
+  }
+  if (!folderId) {
+    const mkdirRes = runGdrive(['mutate', 'mkdir', folderName]);
+    if (!mkdirRes.ok) {
+      console.warn(`[context:sync] Warning: gdrive mkdir failed: ${(mkdirRes.stderr || mkdirRes.stdout).split('\n')[0]}`);
+      return;
+    }
+    folderId = parseGdriveId(mkdirRes.stdout);
+  }
+  if (!folderId) {
+    console.warn(`[context:sync] Warning: could not resolve Drive folder ID for ${folderName}.`);
+    return;
+  }
+
+  const fileSearch = runGdrive([
+    'readonly',
+    'search',
+    '--parent-id',
+    folderId,
+    '--name-exact',
+    fileName,
+    '--json',
+  ]);
+  if (!fileSearch.ok) {
+    console.warn(`[context:sync] Warning: gdrive file search failed: ${(fileSearch.stderr || 'non-zero exit').split('\n')[0]}`);
+    return;
+  }
+
+  const existingFileId = parseGdriveId(fileSearch.stdout);
+  if (existingFileId) {
+    const updateRes = runGdrive([
+      'mutate',
+      'update',
+      existingFileId,
+      localFilePath,
+      '--mime-type',
+      'text/markdown',
+    ]);
+    if (!updateRes.ok) {
+      console.warn(`[context:sync] Warning: gdrive update failed: ${(updateRes.stderr || updateRes.stdout).split('\n')[0]}`);
+      return;
+    }
+    writeGdriveCache(cachePath, { folderId, fileId: existingFileId });
+    console.log(`[context:sync] Updated Google Drive via gdrive: ${folderName}/${fileName} (ID: ${existingFileId})`);
+  } else {
+    const uploadRes = runGdrive([
+      'mutate',
+      'upload',
+      localFilePath,
+      '--parent',
+      folderId,
+      '--mime-type',
+      'text/markdown',
+    ]);
+    if (!uploadRes.ok) {
+      console.warn(`[context:sync] Warning: gdrive upload failed: ${(uploadRes.stderr || uploadRes.stdout).split('\n')[0]}`);
+      return;
+    }
+    const newId = parseGdriveId(uploadRes.stdout) || null;
+    if (newId) writeGdriveCache(cachePath, { folderId, fileId: newId });
+    console.log(`[context:sync] Uploaded Google Drive via gdrive: ${folderName}/${fileName} (ID: ${newId || 'unknown'})`);
+  }
+}
+
   const driveTarget = findGoogleDriveRoot();
   if (!driveTarget) {
-    console.log(
-      '[context:sync] No local Google Drive mount detected (SMOKER_CONTEXT_OUT unset). Skipping Drive copy.'
-    );
+    syncViaGdriveCli({
+      folderName: 'SmokerApp',
+      fileName: 'smoker-app-context.md',
+      localFilePath: path.relative(REPO_ROOT, LOCAL_OUT),
+      cachePath: path.join(CACHE_DIR, 'gdrive-target.json'),
+    });
     return;
   }
 

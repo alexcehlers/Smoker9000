@@ -249,7 +249,12 @@ export const App: React.FC = () => {
     showToast('Live cook started');
   };
 
-  const handleLogTemp = (probeId: string, tempF: number, timestampMs: number) => {
+  const handleLogTemp = (
+    probeId: string,
+    tempF: number,
+    timestampMs: number,
+    events?: { pitTempF?: number; wrapStrategy?: WrapStrategy }
+  ) => {
     if (!activeCook) return;
     const probeName = activeCook.probes.find((p) => p.id === probeId)?.name ?? 'Probe 1';
     const nextLogs = [
@@ -259,14 +264,37 @@ export const App: React.FC = () => {
         timestamp: timestampMs,
         probeId,
         tempF,
+        ...(events?.pitTempF !== undefined ? { pitTempF: events.pitTempF } : {}),
       },
     ].sort((a, b) => a.timestamp - b.timestamp);
+
+    const nextPitEvents =
+      events?.pitTempF !== undefined
+        ? [...activeCook.pitEvents, { timestamp: timestampMs, pitTempF: events.pitTempF }].sort(
+            (a, b) => a.timestamp - b.timestamp
+          )
+        : activeCook.pitEvents;
+
+    const nextWrap =
+      events?.wrapStrategy !== undefined
+        ? { strategy: events.wrapStrategy, timestamp: timestampMs }
+        : activeCook.actualWrap;
 
     persistActiveCook({
       ...activeCook,
       logs: nextLogs,
+      pitEvents: nextPitEvents,
+      ...(nextWrap ? { actualWrap: nextWrap } : {}),
     });
-    showToast(`Logged ${tempF}°F on ${probeName}`);
+
+    const extras: string[] = [];
+    if (events?.pitTempF !== undefined) extras.push(`pit ${events.pitTempF}°F`);
+    if (events?.wrapStrategy !== undefined) extras.push(`wrap ${events.wrapStrategy.toUpperCase()}`);
+    showToast(
+      extras.length > 0
+        ? `Logged ${tempF}°F (${probeName}) + ${extras.join(', ')}`
+        : `Logged ${tempF}°F on ${probeName}`
+    );
   };
 
   const handleRemoveLog = (logId: string) => {

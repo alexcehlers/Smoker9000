@@ -162,7 +162,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
               SMOKER PROFILE: PELLET FORCED-AIR
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div>
                 <label className="micro-label" style={{ color: '#9CA3AF', display: 'block', marginBottom: 4 }}>
                   PIT OFFSET (°F)
@@ -171,9 +171,11 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                   value={calibration.pitOffsetF}
                   min={-50}
                   max={50}
-                  step={5}
+                  step={1}
                   integer
                   allowNegative
+                  showSteppers
+                  suffix="°F"
                   ariaLabel="Pit offset in Fahrenheit"
                   onChange={(val) =>
                     onSaveCalibration({
@@ -182,6 +184,32 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                     })
                   }
                 />
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 6 }}>
+                  {[-1, 1, 5].map((delta) => (
+                    <button
+                      key={delta}
+                      type="button"
+                      onClick={() =>
+                        onSaveCalibration({
+                          ...calibration,
+                          pitOffsetF: Math.max(-50, Math.min(50, calibration.pitOffsetF + delta)),
+                        })
+                      }
+                      className="btn-press tabular-nums"
+                      style={{
+                        minHeight: 44,
+                        backgroundColor: '#1B1B1B',
+                        border: '1px solid #333333',
+                        borderRadius: 10,
+                        color: '#E5E7EB',
+                        fontSize: 13,
+                        fontWeight: 800,
+                      }}
+                    >
+                      {delta > 0 ? `+${delta}°` : `${delta}°`}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div>
                 <label className="micro-label" style={{ color: '#9CA3AF', display: 'block', marginBottom: 4 }}>
@@ -192,6 +220,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                   min={0.6}
                   max={1.6}
                   step={0.05}
+                  showSteppers
                   ariaLabel="Thermal multiplier"
                   onChange={(val) =>
                     onSaveCalibration({

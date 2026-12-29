@@ -4,8 +4,11 @@ import {
   BellPlus,
   Calendar,
   Check,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   CloudOff,
+  Copy,
   Flame,
   PackageCheck,
   Plus,
@@ -15,13 +18,22 @@ import {
   Thermometer,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import {
+  buildCookTimeline,
   buildGoogleCalendarUrl,
+  copyTextWithFallback,
   downloadCookIcs,
+  formatShareableTimelineText,
   shareOrCopyCookReminder,
 } from '../reminders';
-import { CUT_PROFILES, predictCook } from '../thermodynamics';
+import {
+  CUT_PROFILES,
+  predictCook,
+  simulateWhatIfScenario,
+  type WhatIfScenario,
+} from '../thermodynamics';
 import type {
   ActiveCook,
   ArchivedCook,
@@ -39,7 +51,12 @@ interface ActiveCookDashboardProps {
   cloudConnected: boolean;
   cloudSyncing: boolean;
   onOpenCloudSync: () => void;
-  onLogTemp: (probeId: string, tempF: number, timestampMs: number) => void;
+  onLogTemp: (
+    probeId: string,
+    tempF: number,
+    timestampMs: number,
+    events?: { pitTempF?: number; wrapStrategy?: WrapStrategy }
+  ) => void;
   onRemoveLog: (logId: string) => void;
   onAddProbe: () => void;
   onRenameProbe: (probeId: string, name: string) => void;
@@ -152,6 +169,44 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
   const [confirmDiscardInFinish, setConfirmDiscardInFinish] = useState(false);
   const [finishNotes, setFinishNotes] = useState('');
   const [reminderNotice, setReminderNotice] = useState<string | null>(null);
+  const [copiedTimeline, setCopiedTimeline] = useState(false);
+
+  // Local wall-clock manual phase override (Rest / Sear / Hold) persisted per cook ID
+  type ManualPhaseKind = 'rest' | 'sear' | 'hold' | 'serve';
+  interface ManualPhaseState {
+    kind: ManualPhaseKind;
+    enteredAt: number;
+  }
+  const phaseStorageKey = `smoker9000:phase:${cook.id}`;
+  const [manualPhase, setManualPhase] = useState<ManualPhaseState | null>(() => {
+    try {
+      const raw = localStorage.getItem(phaseStorageKey);
+      return raw ? (JSON.parse(raw) as ManualPhaseState) : null;
+    } catch {
+      return null;
+    }
+  });
+  const setPersistedPhase = (next: ManualPhaseState | null) => {
+    setManualPhase(next);
+    try {
+      if (next) {
+        localStorage.setItem(phaseStorageKey, JSON.stringify(next));
+      } else {
+        localStorage.removeItem(phaseStorageKey);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  // Optional inline "Log Temp + Pit/Wrap Event" controls inside the logger
+  const [eventBundleOpen, setEventBundleOpen] = useState(false);
+  const [eventPitDraft, setEventPitDraft] = useState<number | null>(null);
+  const [eventWrapDraft, setEventWrapDraft] = useState<WrapStrategy | null>(null);
+
+  // Pure/read-only "What-If" ETA Solver state
+  const [whatIfOpen, setWhatIfOpen] = useState(false);
+  const [whatIfId, setWhatIfId] = useState<string | null>(null);
 
   // Keep selectedProbeId valid if a probe was removed
   useEffect(() => {
@@ -183,14 +238,104 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
   const prediction = useMemo(() => predictCook(cook, nowMs), [cook, nowMs]);
   const cutProfile = CUT_PROFILES[cook.config.cut];
 
+  // Seed temp input from last logged temp for selected probe, or predicted current temp if no logs yet
+  useEffect(() => {
+    const latestForProbe = [...cook.logs]
+      .filter((l) => l.probeId === selectedProbeId)
+      .sort((a, b) => b.timestamp - a.timestamp)[0];
+    setTempDraft(
+      latestForProbe ? latestForProbe.tempF : Math.round(prediction.currentTempF)
+    );
+    // Intentionally depend on log count (not ticking currentTempF) so typing isn't clobbered
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedProbeId, cook.logs.length]);
+
   const handleLogSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!Number.isFinite(tempDraft) || tempDraft < 25 || tempDraft > 260) return;
     const ts = hhmmToTimestamp(timeInput, cook.startedAt);
-    onLogTemp(selectedProbeId, Math.round(tempDraft * 10) / 10, ts);
+    const events =
+      eventPitDraft !== null || eventWrapDraft !== null
+        ? {
+            ...(eventPitDraft !== null ? { pitTempF: eventPitDraft } : {}),
+            ...(eventWrapDraft !== null ? { wrapStrategy: eventWrapDraft } : {}),
+          }
+        : undefined;
+    onLogTemp(selectedProbeId, Math.round(tempDraft * 10) / 10, ts, events);
     setTimeManuallyEdited(false);
     setTimeInput(formatNowHHMM(Date.now()));
+    if (events) {
+      setEventPitDraft(null);
+      setEventWrapDraft(null);
+      setEventBundleOpen(false);
+    }
   };
+
+  // Cut-aware stage rail definition
+  interface StageStep {
+    id: string;
+    label: string;
+    etaMs: number;
+  }
+  const railSteps: StageStep[] = useMemo(() => {
+    const restEndMs = (manualPhase ? manualPhase.enteredAt : prediction.projectedPullAt) +
+      Math.max(0, cook.config.restMinutes) * 60_000;
+    if (cutProfile.isCollagenHeavy) {
+      return [
+        { id: 'smoke', label: 'Smoke', etaMs: prediction.barkEndAt },
+        { id: 'stall', label: 'Stall/Wrap', etaMs: prediction.stallEndAt },
+        { id: 'tender', label: 'Tender', etaMs: prediction.projectedPullAt },
+        { id: 'hold', label: 'Hold', etaMs: restEndMs },
+      ];
+    }
+    if (cook.config.category === 'poultry') {
+      const crispEnabled = cook.config.wrapStrategy === 'bare';
+      const steps: StageStep[] = [{ id: 'smoke', label: 'Smoke', etaMs: prediction.barkEndAt }];
+      if (crispEnabled) {
+        steps.push({
+          id: 'crisp',
+          label: 'Crisp',
+          etaMs: Math.round(
+            cook.startedAt + (prediction.projectedPullAt - cook.startedAt) * 0.72
+          ),
+        });
+      }
+      steps.push({ id: 'rest', label: 'Rest', etaMs: prediction.projectedPullAt });
+      steps.push({ id: 'serve', label: 'Serve', etaMs: restEndMs });
+      return steps;
+    }
+    // Roasts fallback (Smoke -> Rest -> Serve; omits Sear unless enabled)
+    return [
+      { id: 'smoke', label: 'Smoke', etaMs: prediction.projectedPullAt },
+      { id: 'rest', label: 'Rest', etaMs: restEndMs },
+      { id: 'serve', label: 'Serve', etaMs: restEndMs },
+    ];
+  }, [cutProfile.isCollagenHeavy, cook.config.category, cook.config.wrapStrategy, cook.config.restMinutes, cook.startedAt, prediction.barkEndAt, prediction.stallEndAt, prediction.projectedPullAt, manualPhase]);
+
+  const activeStageIdx = useMemo(() => {
+    if (manualPhase) {
+      const matchIdx = railSteps.findIndex((s) => s.id === manualPhase.kind);
+      if (matchIdx >= 0) return matchIdx;
+      return railSteps.length - 1;
+    }
+    if (cutProfile.isCollagenHeavy) {
+      if (prediction.currentStage === 'bark') return 0;
+      if (prediction.currentStage === 'stall') return 1;
+      if (prediction.currentStage === 'push') return 2;
+      return 3;
+    }
+    if (cook.config.category === 'poultry') {
+      const hasCrisp = railSteps.some((s) => s.id === 'crisp');
+      if (prediction.currentStage === 'rest') return railSteps.length - 2;
+      if (hasCrisp && prediction.currentTempF >= cook.config.targetPullTempF * 0.78) return 1;
+      return 0;
+    }
+    return prediction.currentStage === 'rest' ? 1 : 0;
+  }, [manualPhase, railSteps, cutProfile.isCollagenHeavy, cook.config.category, cook.config.targetPullTempF, prediction.currentStage, prediction.currentTempF]);
+
+  const nextMilestone = railSteps[Math.min(activeStageIdx, railSteps.length - 1)];
+  const pullTargetPhaseKind: ManualPhaseKind = cutProfile.isCollagenHeavy ? 'hold' : 'rest';
+  const pullActionLabel = cutProfile.isCollagenHeavy ? 'START HOLD' : 'START REST';
 
   const handlePitSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -208,6 +353,24 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
         : 'Pull & Serve schedule copied to clipboard.'
     );
     window.setTimeout(() => setReminderNotice(null), 3500);
+  };
+
+  const handleCopyTimeline = async () => {
+    const timeline = buildCookTimeline(cook.config, prediction, {
+      mode: 'start_now',
+      targetTimeMs: cook.startedAt,
+      nowMs,
+    });
+    const text = formatShareableTimelineText(cook.config, timeline, prediction);
+    const ok = await copyTextWithFallback(text);
+    if (ok) {
+      setCopiedTimeline(true);
+      setReminderNotice('Timeline copied for text message.');
+      window.setTimeout(() => {
+        setCopiedTimeline(false);
+        setReminderNotice(null);
+      }, 2500);
+    }
   };
 
   const latestLogs = [...cook.logs]
@@ -429,6 +592,138 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
         </div>
       </section>
 
+      {/* Cut-Aware Non-Wrapping Stage Rail */}
+      <section className="tactical-card" style={{ padding: '12px 12px 10px' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            flexWrap: 'nowrap',
+            overflowX: 'auto',
+          }}
+        >
+          {railSteps.map((step, idx) => {
+            const isCompleted = idx < activeStageIdx;
+            const isActive = idx === activeStageIdx;
+            return (
+              <React.Fragment key={step.id}>
+                <div
+                  style={{
+                    flex: '1 0 auto',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 4,
+                    padding: '6px 8px',
+                    borderRadius: 999,
+                    backgroundColor: isActive
+                      ? '#FF5500'
+                      : isCompleted
+                        ? 'rgba(52, 211, 153, 0.14)'
+                        : '#151515',
+                    border: isActive
+                      ? '1px solid #FF5500'
+                      : isCompleted
+                        ? '1px solid rgba(52, 211, 153, 0.4)'
+                        : '1px solid #2A2A2A',
+                    color: isActive ? '#FFFFFF' : isCompleted ? '#34D399' : '#9CA3AF',
+                    fontSize: 10,
+                    fontWeight: 800,
+                    letterSpacing: '0.05em',
+                    textTransform: 'uppercase',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {isCompleted && <Check size={11} strokeWidth={3} />}
+                  {step.label}
+                </div>
+                {idx < railSteps.length - 1 && (
+                  <span style={{ color: '#4B5563', fontSize: 11, flexShrink: 0 }}>→</span>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            marginTop: 9,
+            paddingTop: 8,
+            borderTop: '1px solid #262626',
+          }}
+        >
+          <div className="tabular-nums" style={{ fontSize: 11, color: '#9CA3AF' }}>
+            {manualPhase ? (
+              <>
+                <strong style={{ color: '#34D399', textTransform: 'uppercase' }}>
+                  {manualPhase.kind}
+                </strong>{' '}
+                ELAPSED{' '}
+                <strong style={{ color: '#FFFFFF' }}>
+                  {Math.floor(Math.max(0, nowMs - manualPhase.enteredAt) / 60_000)}m
+                </strong>{' '}
+                &bull; SERVE{' '}
+                <strong style={{ color: '#34D399' }}>
+                  {formatClock(manualPhase.enteredAt + Math.max(0, cook.config.restMinutes) * 60_000)}
+                </strong>
+              </>
+            ) : (
+              <>
+                ETA <strong style={{ color: '#FFFFFF' }}>{nextMilestone.label.toUpperCase()}</strong>:{' '}
+                <strong style={{ color: '#FF5500' }}>{formatClock(nextMilestone.etaMs)}</strong>
+              </>
+            )}
+          </div>
+
+          {!manualPhase ? (
+            <button
+              type="button"
+              onClick={() => setPersistedPhase({ kind: pullTargetPhaseKind, enteredAt: Date.now() })}
+              className="btn-press"
+              style={{
+                minHeight: 36,
+                backgroundColor: '#1B3B2B',
+                border: '1px solid #34D399',
+                borderRadius: 999,
+                padding: '0 11px',
+                color: '#34D399',
+                fontSize: 10,
+                fontWeight: 800,
+                letterSpacing: '0.06em',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              PULLED → {pullActionLabel}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPersistedPhase(null)}
+              className="btn-press"
+              style={{
+                minHeight: 36,
+                backgroundColor: '#262626',
+                border: '1px solid #3A3A3A',
+                borderRadius: 999,
+                padding: '0 10px',
+                color: '#D1D5DB',
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: '0.05em',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              BACK TO LIVE
+            </button>
+          )}
+        </div>
+      </section>
+
       {/* Card 2: Pull From Pit vs Projected Completion + Reminders */}
       <section className="tactical-card" style={{ padding: '14px 16px' }}>
         <div
@@ -488,7 +783,7 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(3, 1fr)',
+            gridTemplateColumns: 'repeat(2, 1fr)',
             gap: 8,
             paddingTop: 12,
           }}
@@ -501,17 +796,18 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
               backgroundColor: '#151515',
               border: '1px solid #2E2E2E',
               borderRadius: 10,
-              padding: '9px 6px',
+              minHeight: 44,
+              padding: '9px 8px',
               color: '#E5E7EB',
               fontSize: 11,
               fontWeight: 700,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: 5,
+              gap: 6,
             }}
           >
-            <Calendar size={13} color="#FF5500" />
+            <Calendar size={14} color="#FF5500" />
             APPLE .ICS
           </button>
 
@@ -524,18 +820,19 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
               backgroundColor: '#151515',
               border: '1px solid #2E2E2E',
               borderRadius: 10,
-              padding: '9px 6px',
+              minHeight: 44,
+              padding: '9px 8px',
               color: '#E5E7EB',
               fontSize: 11,
               fontWeight: 700,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: 5,
+              gap: 6,
               textDecoration: 'none',
             }}
           >
-            <BellPlus size={13} color="#34D399" />
+            <BellPlus size={14} color="#34D399" />
             GOOGLE CAL
           </a>
 
@@ -547,18 +844,42 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
               backgroundColor: '#151515',
               border: '1px solid #2E2E2E',
               borderRadius: 10,
-              padding: '9px 6px',
+              minHeight: 44,
+              padding: '9px 8px',
               color: '#E5E7EB',
               fontSize: 11,
               fontWeight: 700,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: 5,
+              gap: 6,
             }}
           >
-            <Share2 size={13} color="#9CA3AF" />
+            <Share2 size={14} color="#9CA3AF" />
             REMINDER
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCopyTimeline}
+            className="btn-press"
+            style={{
+              backgroundColor: copiedTimeline ? '#1B3B2B' : '#151515',
+              border: copiedTimeline ? '1px solid #34D399' : '1px solid #2E2E2E',
+              borderRadius: 10,
+              minHeight: 44,
+              padding: '9px 8px',
+              color: copiedTimeline ? '#34D399' : '#E5E7EB',
+              fontSize: 11,
+              fontWeight: 700,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+            }}
+          >
+            {copiedTimeline ? <Check size={14} /> : <Copy size={14} color="#FF5500" />}
+            {copiedTimeline ? 'COPIED' : 'COPY TIMELINE'}
           </button>
         </div>
 
@@ -713,6 +1034,243 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
         <TelemetryChart cook={cook} prediction={prediction} />
       </section>
 
+      {/* Collapsible What-If ETA Solver (100% pure preview until Apply to Cook) */}
+      {(() => {
+        const atTarget = prediction.currentTempF >= cook.config.targetPullTempF;
+        const isPoultry = cook.config.category === 'poultry';
+        const scenarios: Array<{
+          id: string;
+          scenario: WhatIfScenario;
+          disabled: boolean;
+        }> = [
+          {
+            id: 'pit_25',
+            scenario: { kind: 'pit_delta', deltaF: 25, label: '+25°F Pit' },
+            disabled: atTarget || prediction.currentPitTempF >= 450,
+          },
+          {
+            id: 'pit_50',
+            scenario: { kind: 'pit_delta', deltaF: 50, label: '+50°F Pit' },
+            disabled: atTarget || prediction.currentPitTempF >= 450,
+          },
+          {
+            id: 'wrap_paper',
+            scenario: { kind: 'wrap', strategy: 'paper', label: 'Wrap Paper' },
+            disabled:
+              atTarget ||
+              isPoultry ||
+              cook.actualWrap?.strategy === 'paper' ||
+              cook.actualWrap?.strategy === 'foil',
+          },
+          {
+            id: 'wrap_foil',
+            scenario: { kind: 'wrap', strategy: 'foil', label: 'Wrap Foil' },
+            disabled: atTarget || isPoultry || cook.actualWrap?.strategy === 'foil',
+          },
+        ];
+
+        const activeEntry =
+          scenarios.find((s) => s.id === whatIfId && !s.disabled) ??
+          scenarios.find((s) => !s.disabled) ??
+          null;
+        const whatIfResult =
+          whatIfOpen && activeEntry
+            ? simulateWhatIfScenario(cook, activeEntry.scenario, nowMs, prediction)
+            : null;
+        const deltaMin = whatIfResult?.deltaPullMin ?? 0;
+        const deltaLabel =
+          Math.abs(deltaMin) < 1
+            ? 'NO CHANGE'
+            : deltaMin < 0
+              ? `${deltaMin} MIN`
+              : `+${deltaMin} MIN`;
+
+        return (
+          <section className="tactical-card" style={{ padding: '10px 14px' }}>
+            <button
+              type="button"
+              onClick={() => setWhatIfOpen((v) => !v)}
+              className="btn-press"
+              style={{
+                width: '100%',
+                minHeight: 44,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: 'transparent',
+                border: 'none',
+                padding: 0,
+                color: '#FFFFFF',
+                cursor: 'pointer',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <Zap size={16} color="#FF5500" />
+                <span className="micro-label" style={{ color: '#FFFFFF', fontSize: 11 }}>
+                  WHAT-IF ETA SOLVER
+                </span>
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#9CA3AF' }}>
+                <span className="micro-label" style={{ fontSize: 10, color: '#FF5500' }}>
+                  {whatIfOpen ? 'HIDE' : 'PREVIEW'}
+                </span>
+                {whatIfOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </span>
+            </button>
+
+            {whatIfOpen && (
+              <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
+                  {scenarios.map(({ id, scenario, disabled }) => {
+                    const selected = activeEntry?.id === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setWhatIfId(id)}
+                        className="btn-press tabular-nums"
+                        style={{
+                          minHeight: 44,
+                          borderRadius: 10,
+                          border: selected
+                            ? '1.5px solid #FF5500'
+                            : '1px solid #2E2E2E',
+                          backgroundColor: selected
+                            ? 'rgba(255, 85, 0, 0.16)'
+                            : '#151515',
+                          color: disabled
+                            ? '#52525B'
+                            : selected
+                              ? '#FF5500'
+                              : '#E5E7EB',
+                          fontSize: 12,
+                          fontWeight: 800,
+                          letterSpacing: '0.03em',
+                          cursor: disabled ? 'not-allowed' : 'pointer',
+                          opacity: disabled ? 0.5 : 1,
+                        }}
+                      >
+                        {scenario.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {whatIfResult ? (
+                  <>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '1fr auto 1fr',
+                        gap: 8,
+                        alignItems: 'center',
+                        backgroundColor: '#151515',
+                        border: '1px solid #2E2E2E',
+                        borderRadius: 12,
+                        padding: '10px 12px',
+                      }}
+                    >
+                      <div>
+                        <div className="micro-label" style={{ color: '#9CA3AF', fontSize: 9.5 }}>
+                          CURRENT PULL
+                        </div>
+                        <div className="font-display tabular-nums" style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.1 }}>
+                          {formatClock(whatIfResult.baselinePullAt)}
+                        </div>
+                        <div className="tabular-nums" style={{ fontSize: 10.5, color: '#9CA3AF', marginTop: 2 }}>
+                          Serve {formatClock(whatIfResult.baselineCompletionAt)}
+                        </div>
+                      </div>
+
+                      <div
+                        className="tabular-nums"
+                        style={{
+                          padding: '5px 8px',
+                          borderRadius: 999,
+                          backgroundColor:
+                            deltaMin < 0
+                              ? 'rgba(52, 211, 153, 0.14)'
+                              : 'rgba(255, 85, 0, 0.14)',
+                          border:
+                            deltaMin < 0
+                              ? '1px solid rgba(52, 211, 153, 0.45)'
+                              : '1px solid rgba(255, 85, 0, 0.45)',
+                          color: deltaMin < 0 ? '#34D399' : '#FF5500',
+                          fontSize: 11,
+                          fontWeight: 800,
+                          textAlign: 'center',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {deltaLabel}
+                      </div>
+
+                      <div style={{ textAlign: 'right' }}>
+                        <div className="micro-label" style={{ color: '#FF5500', fontSize: 9.5 }}>
+                          PROJECTED PULL
+                        </div>
+                        <div
+                          className="font-display tabular-nums"
+                          style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.1, color: '#FF5500' }}
+                        >
+                          {formatClock(whatIfResult.projectedPullAt)}
+                        </div>
+                        <div className="tabular-nums" style={{ fontSize: 10.5, color: '#D1D5DB', marginTop: 2 }}>
+                          Serve {formatClock(whatIfResult.projectedCompletionAt)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ fontSize: 10.5, color: '#9CA3AF', textAlign: 'center' }}>
+                      Read-only preview from now
+                      {whatIfResult.targetPitTempF !== undefined
+                        ? ` • Pit → ${whatIfResult.targetPitTempF}°F`
+                        : whatIfResult.wrapStrategy
+                          ? ` • Wrap → ${whatIfResult.wrapStrategy.toUpperCase()}`
+                          : ''}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ts = Date.now();
+                        if (whatIfResult.targetPitTempF !== undefined) {
+                          onLogPitTemp(whatIfResult.targetPitTempF, ts);
+                        } else if (whatIfResult.wrapStrategy) {
+                          onMarkWrapped(whatIfResult.wrapStrategy, ts);
+                        }
+                        setWhatIfId(null);
+                        setWhatIfOpen(false);
+                      }}
+                      className="btn-press font-display"
+                      style={{
+                        width: '100%',
+                        minHeight: 46,
+                        backgroundColor: '#FF5500',
+                        color: '#FFFFFF',
+                        border: 'none',
+                        borderRadius: 12,
+                        fontSize: 17,
+                        fontWeight: 800,
+                        letterSpacing: '0.07em',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      APPLY TO COOK
+                    </button>
+                  </>
+                ) : (
+                  <div style={{ fontSize: 12, color: '#9CA3AF', textAlign: 'center', padding: '6px 0' }}>
+                    No additional pit or wrap scenarios available.
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        );
+      })()}
+
       {/* Manual Telemetry Logger Row */}
       <section className="tactical-card" style={{ padding: 14 }}>
         <div
@@ -743,6 +1301,160 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
             onChange={setTempDraft}
           />
 
+          {/* Tactile greasy-hand 1-thumb quick steppers */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+            {[-1, 1, 5].map((delta) => (
+              <button
+                key={delta}
+                type="button"
+                onClick={() =>
+                  setTempDraft((prev) => Math.max(25, Math.min(260, Math.round((prev + delta) * 10) / 10)))
+                }
+                className="btn-press tabular-nums"
+                style={{
+                  minHeight: 44,
+                  backgroundColor: '#151515',
+                  border: '1px solid #333333',
+                  borderRadius: 11,
+                  color: '#FFFFFF',
+                  fontSize: 14,
+                  fontWeight: 800,
+                }}
+              >
+                {delta > 0 ? `+${delta}°` : `${delta}°`}
+              </button>
+            ))}
+          </div>
+
+          {/* 1-Tap Log Temp + Pit/Wrap Event Bundler */}
+          <button
+            type="button"
+            onClick={() => setEventBundleOpen((v) => !v)}
+            className="btn-press"
+            style={{
+              minHeight: 44,
+              backgroundColor: eventBundleOpen || eventPitDraft !== null || eventWrapDraft !== null
+                ? 'rgba(255, 85, 0, 0.14)'
+                : '#151515',
+              border: eventBundleOpen || eventPitDraft !== null || eventWrapDraft !== null
+                ? '1px solid #FF5500'
+                : '1px dashed #3A3A3A',
+              borderRadius: 11,
+              color: eventBundleOpen || eventPitDraft !== null || eventWrapDraft !== null
+                ? '#FF5500'
+                : '#9CA3AF',
+              fontSize: 11,
+              fontWeight: 800,
+              letterSpacing: '0.06em',
+              padding: '0 10px',
+            }}
+          >
+            {eventPitDraft !== null || eventWrapDraft !== null
+              ? `+ EVENT QUEUED: ${eventPitDraft !== null ? `PIT ${eventPitDraft}°` : ''}${eventPitDraft !== null && eventWrapDraft !== null ? ' • ' : ''}${eventWrapDraft !== null ? `WRAP ${eventWrapDraft.toUpperCase()}` : ''}`
+              : '+ LOG TEMP + PIT / WRAP EVENT'}
+          </button>
+
+          {eventBundleOpen && (
+            <div
+              style={{
+                backgroundColor: '#151515',
+                border: '1px solid #2A2A2A',
+                borderRadius: 12,
+                padding: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div>
+                <div className="micro-label" style={{ color: '#6B7280', fontSize: 10, marginBottom: 5 }}>
+                  BUMP PIT TEMP (OPTIONAL)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 5 }}>
+                  <button
+                    type="button"
+                    onClick={() => setEventPitDraft(null)}
+                    style={{
+                      minHeight: 40,
+                      backgroundColor: eventPitDraft === null ? '#262626' : '#1B1B1B',
+                      border: eventPitDraft === null ? '1px solid #9CA3AF' : '1px solid #2E2E2E',
+                      borderRadius: 8,
+                      color: '#D1D5DB',
+                      fontSize: 10,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    KEEP
+                  </button>
+                  {[225, 250, 275, 325].map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setEventPitDraft(t)}
+                      style={{
+                        minHeight: 40,
+                        backgroundColor: eventPitDraft === t ? 'rgba(255, 85, 0, 0.16)' : '#1B1B1B',
+                        border: eventPitDraft === t ? '1px solid #FF5500' : '1px solid #2E2E2E',
+                        borderRadius: 8,
+                        color: eventPitDraft === t ? '#FF5500' : '#D1D5DB',
+                        fontSize: 11,
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {t}°
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="micro-label" style={{ color: '#6B7280', fontSize: 10, marginBottom: 5 }}>
+                  MARK WRAP (OPTIONAL)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+                  <button
+                    type="button"
+                    onClick={() => setEventWrapDraft(null)}
+                    style={{
+                      minHeight: 40,
+                      backgroundColor: eventWrapDraft === null ? '#262626' : '#1B1B1B',
+                      border: eventWrapDraft === null ? '1px solid #9CA3AF' : '1px solid #2E2E2E',
+                      borderRadius: 8,
+                      color: '#D1D5DB',
+                      fontSize: 10,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    KEEP
+                  </button>
+                  {(['bare', 'paper', 'foil'] as WrapStrategy[]).map((strat) => (
+                    <button
+                      key={strat}
+                      type="button"
+                      onClick={() => setEventWrapDraft(strat)}
+                      style={{
+                        minHeight: 40,
+                        backgroundColor: eventWrapDraft === strat ? 'rgba(255, 85, 0, 0.16)' : '#1B1B1B',
+                        border: eventWrapDraft === strat ? '1px solid #FF5500' : '1px solid #2E2E2E',
+                        borderRadius: 8,
+                        color: eventWrapDraft === strat ? '#FF5500' : '#D1D5DB',
+                        fontSize: 10,
+                        fontWeight: 800,
+                        textTransform: 'uppercase',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {strat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <div style={{ flex: 1, position: 'relative' }}>
               <input
@@ -754,7 +1466,7 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
                   setTimeManuallyEdited(true);
                   setTimeInput(e.target.value);
                 }}
-                style={{ minHeight: 42 }}
+                style={{ minHeight: 44 }}
               />
             </div>
 
@@ -769,8 +1481,8 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
                   backgroundColor: '#262626',
                   border: '1px solid #3A3A3A',
                   borderRadius: 10,
-                  padding: '0 10px',
-                  height: 42,
+                  padding: '0 12px',
+                  height: 44,
                   color: '#D1D5DB',
                   fontSize: 11,
                   fontWeight: 700,
@@ -789,14 +1501,14 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
                 color: '#FFFFFF',
                 border: 'none',
                 borderRadius: 12,
-                padding: '0 22px',
-                height: 42,
+                padding: '0 24px',
+                height: 44,
                 fontSize: 18,
                 fontWeight: 800,
                 letterSpacing: '0.06em',
               }}
             >
-              LOG
+              {eventPitDraft !== null || eventWrapDraft !== null ? 'LOG ALL' : 'LOG'}
             </button>
           </div>
         </form>

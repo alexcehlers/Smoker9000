@@ -1,4 +1,5 @@
 ---
+description: Tactical dark UI palette, iOS mobile ergonomics, wall-clock timers, and subpath-safe PWA rules.
 trigger: glob
 globs: "**/src/components/**, **/src/App.tsx, **/src/index.css, **/src/main.tsx, **/index.html, **/public/**"
 ---

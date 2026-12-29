@@ -1,17 +1,20 @@
 import { DEFAULT_CALIBRATION } from './storage';
 import type {
   ActiveCook,
+  CollagenTenderWindow,
   CookConfig,
   CookPrediction,
   CookStage,
   CurvePoint,
   CutAttribute,
+  GeometryArchetype,
   MeatCategory,
   MeatCut,
   PitTempEvent,
   ProbeDefinition,
   ProbeTrackingMode,
   SmokerCalibration,
+  SurfacePrep,
   TelemetryLog,
   WrapEvent,
   WrapStrategy,
@@ -22,13 +25,18 @@ export interface CutProfile {
   category: MeatCategory;
   label: string;
   shortLabel: string;
+  archetype: GeometryArchetype;
   defaultWeightLb: number;
   refWeightLb: number;
+  refThicknessIn: number;
+  thicknessExponent: number;
+  boneShieldingFactor: number;
+  defaultBoneIn: boolean;
   defaultPitTempF: number;
   seaLevelPullTempF: number;
   isCollagenHeavy: boolean;
   geometryFactor: number;
-  baseK: number; // °F/min per °F gradient at reference weight before env/convection
+  baseK: number; // °F/min per °F gradient at reference weight/thickness before env/convection
   stallIntensity: number; // 0..1.4 evaporative moisture coefficient
   defaultRestMinutes: number;
   carryoverFactor: number;
@@ -41,8 +49,13 @@ export const CUT_PROFILES: Record<MeatCut, CutProfile> = {
     category: 'beef',
     label: 'FULL PACKER',
     shortLabel: 'PACKER BRISKET',
+    archetype: 'slab',
     defaultWeightLb: 14,
     refWeightLb: 14,
+    refThicknessIn: 2.6,
+    thicknessExponent: 0.31,
+    boneShieldingFactor: 1.0,
+    defaultBoneIn: false,
     defaultPitTempF: 225,
     seaLevelPullTempF: 203,
     isCollagenHeavy: true,
@@ -58,8 +71,13 @@ export const CUT_PROFILES: Record<MeatCut, CutProfile> = {
     category: 'beef',
     label: 'FLAT ONLY',
     shortLabel: 'BRISKET FLAT',
+    archetype: 'slab',
     defaultWeightLb: 6.5,
     refWeightLb: 6.5,
+    refThicknessIn: 1.8,
+    thicknessExponent: 0.28,
+    boneShieldingFactor: 1.0,
+    defaultBoneIn: false,
     defaultPitTempF: 225,
     seaLevelPullTempF: 202,
     isCollagenHeavy: true,
@@ -75,13 +93,18 @@ export const CUT_PROFILES: Record<MeatCut, CutProfile> = {
     category: 'beef',
     label: 'PLATE RIBS',
     shortLabel: 'BEEF PLATE RIBS',
+    archetype: 'slab',
     defaultWeightLb: 5.5,
     refWeightLb: 5.5,
+    refThicknessIn: 2.1,
+    thicknessExponent: 0.25,
+    boneShieldingFactor: 0.92,
+    defaultBoneIn: true,
     defaultPitTempF: 250,
     seaLevelPullTempF: 203,
     isCollagenHeavy: true,
     geometryFactor: 1.18,
-    baseK: 0.0037,
+    baseK: 0.0040,
     stallIntensity: 0.88,
     defaultRestMinutes: 45,
     carryoverFactor: 0.04,
@@ -92,13 +115,18 @@ export const CUT_PROFILES: Record<MeatCut, CutProfile> = {
     category: 'pork',
     label: 'SHOULDER / BUTT',
     shortLabel: 'PORK BUTT',
+    archetype: 'compact',
     defaultWeightLb: 9,
     refWeightLb: 9,
+    refThicknessIn: 4.5,
+    thicknessExponent: 0.33,
+    boneShieldingFactor: 0.91,
+    defaultBoneIn: false,
     defaultPitTempF: 225,
     seaLevelPullTempF: 203,
     isCollagenHeavy: true,
     geometryFactor: 0.88,
-    baseK: 0.0043,
+    baseK: 0.0048,
     stallIntensity: 1.3,
     defaultRestMinutes: 60,
     carryoverFactor: 0.05,
@@ -109,13 +137,18 @@ export const CUT_PROFILES: Record<MeatCut, CutProfile> = {
     category: 'pork',
     label: 'ST. LOUIS',
     shortLabel: 'ST. LOUIS RIBS',
+    archetype: 'slab',
     defaultWeightLb: 3.2,
     refWeightLb: 3.2,
+    refThicknessIn: 1.15,
+    thicknessExponent: 0.22,
+    boneShieldingFactor: 0.93,
+    defaultBoneIn: false,
     defaultPitTempF: 250,
     seaLevelPullTempF: 200,
     isCollagenHeavy: true,
     geometryFactor: 1.65,
-    baseK: 0.0026,
+    baseK: 0.0029,
     stallIntensity: 0.58,
     defaultRestMinutes: 20,
     carryoverFactor: 0.025,
@@ -126,13 +159,18 @@ export const CUT_PROFILES: Record<MeatCut, CutProfile> = {
     category: 'pork',
     label: 'BABY BACK',
     shortLabel: 'BABY BACK RIBS',
+    archetype: 'cylinder',
     defaultWeightLb: 2.5,
     refWeightLb: 2.5,
+    refThicknessIn: 1.35,
+    thicknessExponent: 0.24,
+    boneShieldingFactor: 0.94,
+    defaultBoneIn: false,
     defaultPitTempF: 250,
     seaLevelPullTempF: 198,
     isCollagenHeavy: true,
     geometryFactor: 1.78,
-    baseK: 0.0028,
+    baseK: 0.0031,
     stallIntensity: 0.52,
     defaultRestMinutes: 15,
     carryoverFactor: 0.022,
@@ -143,13 +181,18 @@ export const CUT_PROFILES: Record<MeatCut, CutProfile> = {
     category: 'poultry',
     label: 'WHOLE TURKEY',
     shortLabel: 'WHOLE TURKEY',
+    archetype: 'compact',
     defaultWeightLb: 14,
     refWeightLb: 14,
+    refThicknessIn: 4.8,
+    thicknessExponent: 0.33,
+    boneShieldingFactor: 0.94,
+    defaultBoneIn: true,
     defaultPitTempF: 300,
     seaLevelPullTempF: 162,
     isCollagenHeavy: false,
     geometryFactor: 1.05,
-    baseK: 0.0030,
+    baseK: 0.0032,
     stallIntensity: 0.35,
     defaultRestMinutes: 30,
     carryoverFactor: 0.045,
@@ -160,13 +203,18 @@ export const CUT_PROFILES: Record<MeatCut, CutProfile> = {
     category: 'poultry',
     label: 'SPATCHCOCK',
     shortLabel: 'SPATCHCOCK BIRD',
+    archetype: 'spatchcocked',
     defaultWeightLb: 12,
     refWeightLb: 12,
+    refThicknessIn: 2.2,
+    thicknessExponent: 0.28,
+    boneShieldingFactor: 0.96,
+    defaultBoneIn: true,
     defaultPitTempF: 325,
     seaLevelPullTempF: 164,
     isCollagenHeavy: false,
     geometryFactor: 1.48,
-    baseK: 0.0036,
+    baseK: 0.0038,
     stallIntensity: 0.25,
     defaultRestMinutes: 20,
     carryoverFactor: 0.032,
@@ -177,13 +225,18 @@ export const CUT_PROFILES: Record<MeatCut, CutProfile> = {
     category: 'poultry',
     label: 'WHOLE CHICKEN',
     shortLabel: 'WHOLE CHICKEN',
+    archetype: 'compact',
     defaultWeightLb: 4.5,
     refWeightLb: 4.5,
+    refThicknessIn: 3.2,
+    thicknessExponent: 0.33,
+    boneShieldingFactor: 0.95,
+    defaultBoneIn: true,
     defaultPitTempF: 325,
     seaLevelPullTempF: 163,
     isCollagenHeavy: false,
     geometryFactor: 1.38,
-    baseK: 0.0046,
+    baseK: 0.0048,
     stallIntensity: 0.26,
     defaultRestMinutes: 15,
     carryoverFactor: 0.03,
@@ -233,12 +286,23 @@ const ATTRIBUTE_MODIFIERS: Record<
   prime: { diffusivity: 0.96, moistureStall: 0.92 },
   choice: { diffusivity: 1.0, moistureStall: 1.0 },
   select: { diffusivity: 1.05, moistureStall: 1.08 },
-  // Bone conducts heat slightly faster near the core, boneless exposes slightly more surface
-  bone_in: { diffusivity: 1.03, moistureStall: 0.98 },
-  boneless: { diffusivity: 0.97, moistureStall: 1.04 },
+  // Bone shielding is modeled explicitly via computeBoneShieldingFactor
+  bone_in: { diffusivity: 1.0, moistureStall: 0.98 },
+  boneless: { diffusivity: 1.0, moistureStall: 1.02 },
   // Wet brine increases surface moisture & thermal mass -> slightly stronger evaporation
   wet_brined: { diffusivity: 0.97, moistureStall: 1.15 },
   dry_rub: { diffusivity: 1.02, moistureStall: 0.94 },
+};
+
+const SURFACE_PREP_MODIFIERS: Record<
+  SurfacePrep,
+  { diffusivity: number; earlyEvap: number; stallEvap: number }
+> = {
+  none: { diffusivity: 1.0, earlyEvap: 1.0, stallEvap: 1.0 },
+  // Dry brine equilibrates salt & dries the pellicle -> minimal early surface evaporation
+  dry_brine: { diffusivity: 1.02, earlyEvap: 0.35, stallEvap: 0.90 },
+  // Wet brine saturates surface moisture -> stronger early evaporative cooling & slightly higher stall load
+  wet_brine: { diffusivity: 0.97, earlyEvap: 2.25, stallEvap: 1.12 },
 };
 
 const WRAP_EVAP_FACTORS: Record<WrapStrategy, number> = {
@@ -323,6 +387,72 @@ export function computeEstimatedStallTempF(
 }
 
 /**
+ * Estimates characteristic cut thickness (inches) from cut archetype and weight (lb).
+ */
+export function estimateCutThicknessIn(cut: MeatCut, weightLb: number): number {
+  const profile = CUT_PROFILES[cut];
+  const safeWeight = Math.max(0.5, Number.isFinite(weightLb) ? weightLb : profile.refWeightLb);
+  const raw = profile.refThicknessIn * Math.pow(safeWeight / profile.refWeightLb, profile.thicknessExponent);
+  return Math.round(Math.max(0.5, Math.min(10, raw)) * 10) / 10;
+}
+
+/**
+ * Resolves effective thickness (inches), honoring an optional user override.
+ */
+export function resolveEffectiveThicknessIn(config: CookConfig): number {
+  if (typeof config.thicknessIn === 'number' && Number.isFinite(config.thicknessIn) && config.thicknessIn > 0) {
+    return Math.round(Math.max(0.5, Math.min(10, config.thicknessIn)) * 10) / 10;
+  }
+  return estimateCutThicknessIn(config.cut, config.weightLb);
+}
+
+/**
+ * Resolves effective starting internal temp (°F), supporting optional startTempF with legacy fallback.
+ */
+export function resolveStartTempF(config: CookConfig): number {
+  const raw =
+    typeof config.startTempF === 'number' && Number.isFinite(config.startTempF)
+      ? config.startTempF
+      : typeof config.startingTempF === 'number' && Number.isFinite(config.startingTempF)
+        ? config.startingTempF
+        : 38;
+  return Math.max(30, Math.min(140, raw));
+}
+
+/**
+ * Returns the thermal shielding factor when a cut includes bone mass insulating core heat penetration.
+ */
+export function computeBoneShieldingFactor(cut: MeatCut, attribute: CutAttribute): number {
+  const profile = CUT_PROFILES[cut];
+  if (profile.defaultBoneIn || attribute === 'bone_in') {
+    return profile.boneShieldingFactor;
+  }
+  return 1.0;
+}
+
+/**
+ * Computes an altitude-adjusted probe-tender check window for collagen-heavy cuts.
+ * Returns null for poultry so food-safety floors are never reduced.
+ */
+export function computeCollagenTenderWindow(
+  cut: MeatCut,
+  altitudeFt: number
+): CollagenTenderWindow | null {
+  const profile = CUT_PROFILES[cut];
+  if (!profile.isCollagenHeavy) return null;
+
+  const boilF = computeLocalBoilingPointF(altitudeFt);
+  const peakTenderF = computeRecommendedPullTempF(cut, altitudeFt);
+  const boilDepression = Math.max(0, 212 - boilF);
+  const maxSafeCeiling = Math.floor(boilF - 2);
+  const targetCeiling = Math.round(profile.seaLevelPullTempF + 3 - boilDepression * 0.45);
+  const ceilingF = Math.max(peakTenderF, Math.min(targetCeiling, maxSafeCeiling));
+  const checkStartF = Math.max(180, Math.min(peakTenderF, peakTenderF - 7));
+
+  return { checkStartF, peakTenderF, ceilingF };
+}
+
+/**
  * Computes recommended pull temperature (°F) based on cut and elevation.
  * At higher elevations (lower boiling point), collagen-heavy cuts are pulled slightly lower
  * (e.g. 203°F at sea level -> 199°F at ~5,200 ft) so free water does not flash-boil out
@@ -358,15 +488,26 @@ function computeStepDeltaTempF(params: {
   const { meatTempF, pitTempF, config, calibration, isWrapped, activeWrap, stageMultiplier } = params;
   const profile = CUT_PROFILES[config.cut];
   const attrMod = ATTRIBUTE_MODIFIERS[config.attribute] ?? { diffusivity: 1, moistureStall: 1 };
+  const prepMod = SURFACE_PREP_MODIFIERS[config.surfacePrep ?? 'none'] ?? SURFACE_PREP_MODIFIERS.none;
 
   const effectivePitF = pitTempF + (calibration.pitOffsetF || 0);
   const thermalGradient = Math.max(0, effectivePitF - meatTempF);
   if (thermalGradient <= 0.2) return 0;
 
-  // 1. Non-linear Surface-Area-to-Volume mass scaling (W^(2/3))
-  const safeWeight = Math.max(0.5, config.weightLb || profile.refWeightLb);
-  const massScaling = Math.pow(safeWeight / profile.refWeightLb, 2 / 3);
-  const saToVolumeRatio = profile.geometryFactor / massScaling;
+  // 1. Thickness L^2 thermal diffusion scaling + cut geometry archetype
+  const effectiveThicknessIn = resolveEffectiveThicknessIn(config);
+  const thicknessRatio = effectiveThicknessIn / profile.refThicknessIn;
+  const diffusionScale = Math.max(0.25, Math.min(4.5, thicknessRatio * thicknessRatio));
+  const saToVolumeRatio = profile.geometryFactor / diffusionScale;
+  const boneShielding = computeBoneShieldingFactor(config.cut, config.attribute);
+
+  // Initial thermal-wave lag for cold/thick starts before core gradient stabilizes
+  const effectiveStartF = resolveStartTempF(config);
+  const startWarmupDelta = meatTempF - effectiveStartF;
+  const startLagFactor =
+    startWarmupDelta >= 0 && startWarmupDelta < 22
+      ? Math.max(0.76, 1 - 0.12 * (1 - startWarmupDelta / 22) * Math.min(1.5, thicknessRatio))
+      : 1.0;
 
   // 2. Environmental convective chamber loss + altitude air-density convection scaling
   const ambientDelta = Math.max(0, effectivePitF - config.environment.ambientTempF);
@@ -385,6 +526,9 @@ function computeStepDeltaTempF(params: {
     profile.baseK *
     saToVolumeRatio *
     attrMod.diffusivity *
+    prepMod.diffusivity *
+    boneShielding *
+    startLagFactor *
     (calibration.thermalFactor || 1.0) *
     (calibration.convectionMultiplier || 1.12) *
     envEfficiency *
@@ -404,6 +548,11 @@ function computeStepDeltaTempF(params: {
   const z = (meatTempF - moisturePeakTempF) / (meatTempF > moisturePeakTempF ? 10.5 : 8.5);
   const moistureEnvelope = Math.exp(-0.5 * z * z) * moistureRamp;
 
+  // Early surface-moisture evaporation (strongly driven by wet vs dry brine state)
+  const earlyRamp = Math.max(0, Math.min(1, (meatTempF - 58) / 14));
+  const zEarly = (meatTempF - 112) / 22;
+  const earlyEnvelope = Math.exp(-0.5 * zEarly * zEarly) * earlyRamp;
+
   // Vapor-pressure driving force amplified by thinner high-altitude air (1 / P_ratio)
   const surfaceTempEstF = Math.min(boilF - 1, meatTempF + Math.min(10, thermalGradient * 0.08));
   const eSurface = computeSaturationVaporPressureKpa(surfaceTempEstF);
@@ -412,15 +561,27 @@ function computeStepDeltaTempF(params: {
 
   const airflowFactor = 1 + Math.min(0.14, Math.max(0, config.environment.windMph) * 0.005);
 
-  const qEvap =
+  const qEvapStall =
     0.145 *
     saToVolumeRatio *
     profile.stallIntensity *
     attrMod.moistureStall *
+    prepMod.stallEvap *
     moistureEnvelope *
     vaporDriveRatio *
     airflowFactor *
     wrapEvapFactor;
+
+  const qEvapEarly =
+    0.055 *
+    saToVolumeRatio *
+    earlyEnvelope *
+    prepMod.earlyEvap *
+    vaporDriveRatio *
+    airflowFactor *
+    wrapEvapFactor;
+
+  const qEvap = qEvapStall + qEvapEarly;
 
   // Higher pit temperatures naturally overpower Q_evap; floor at 22% of Q_in for numerical stability
   let netRate = Math.max(qIn * 0.22, qIn - qEvap);
@@ -544,9 +705,10 @@ function calibrateFromObservations(
   }
 
   // Build intervals starting from cook start (or first log if log precedes start)
+  const effectiveStartTempF = resolveStartTempF(cook.config);
   const points: { timestamp: number; tempF: number }[] =
     series[0].timestamp > cook.startedAt + 60_000
-      ? [{ timestamp: cook.startedAt, tempF: cook.config.startingTempF }, ...series]
+      ? [{ timestamp: cook.startedAt, tempF: effectiveStartTempF }, ...series]
       : series;
 
   if (points.length < 2) {
@@ -657,8 +819,10 @@ export function predictCook(cook: ActiveCook, nowMs: number = Date.now()): CookP
   const multipliers = calibrateFromObservations(cook, series, sortedPitEvents);
 
   const latestPoint = series.length > 0 ? series[series.length - 1] : null;
+  const effectiveStartTempF = resolveStartTempF(cook.config);
+  const estimatedThicknessIn = resolveEffectiveThicknessIn(cook.config);
   const anchorTime = latestPoint ? latestPoint.timestamp : cook.startedAt;
-  const anchorTemp = latestPoint ? latestPoint.tempF : cook.config.startingTempF;
+  const anchorTemp = latestPoint ? latestPoint.tempF : effectiveStartTempF;
   const currentPitTempF = getPitTempAtTime(
     Math.max(nowMs, anchorTime),
     cook.config.pitTempF,
@@ -803,8 +967,12 @@ export function predictCook(cook: ActiveCook, nowMs: number = Date.now()): CookP
     cook.calibrationSnapshot.waterPan
   );
   const profile = CUT_PROFILES[cook.config.cut];
+  const collagenTenderWindow = computeCollagenTenderWindow(
+    cook.config.cut,
+    cook.config.environment.altitudeFt
+  );
   const boilingPointWarning =
-    profile.isCollagenHeavy && targetPullTempF > boilF - 2
+    profile.isCollagenHeavy && targetPullTempF >= boilF - 2
       ? `Target is within 2°F of local boiling point (${boilF.toFixed(1)}°F) — meat risks drying out. Pull lower & extend rest hold.`
       : null;
 
@@ -835,6 +1003,9 @@ export function predictCook(cook: ActiveCook, nowMs: number = Date.now()): CookP
     airDensityPct,
     estimatedStallTempF,
     boilingPointWarning,
+    estimatedThicknessIn,
+    effectiveStartTempF,
+    collagenTenderWindow,
   };
 }
 
@@ -857,4 +1028,157 @@ export function previewConfigPrediction(
     calibrationSnapshot: calibration,
   };
   return predictCook(syntheticCook, nowMs);
+}
+
+export type WhatIfScenario =
+  | { kind: 'pit_delta'; deltaF: number; label: string }
+  | { kind: 'wrap'; strategy: Exclude<WrapStrategy, 'bare'>; label: string };
+
+export interface WhatIfResult {
+  scenario: WhatIfScenario;
+  baselinePullAt: number;
+  baselineCompletionAt: number;
+  projectedPullAt: number;
+  projectedCompletionAt: number;
+  deltaPullMin: number;
+  targetPitTempF?: number;
+  wrapStrategy?: Exclude<WrapStrategy, 'bare'>;
+  prediction: CookPrediction;
+}
+
+/**
+ * Pure, read-only "What-If" simulation applying a hypothetical pit-temp bump or wrap
+ * event starting at `nowMs` without mutating the input `cook`.
+ */
+export function simulateWhatIfScenario(
+  cook: ActiveCook,
+  scenario: WhatIfScenario,
+  nowMs: number = Date.now(),
+  baselinePrediction?: CookPrediction
+): WhatIfResult {
+  const baseline = baselinePrediction ?? predictCook(cook, nowMs);
+  const eventTime = Math.max(nowMs, cook.startedAt);
+  const sortedPitEvents = [...(cook.pitEvents || [])].sort((a, b) => a.timestamp - b.timestamp);
+
+  let targetPitTempF: number | undefined;
+  let wrapStrategy: Exclude<WrapStrategy, 'bare'> | undefined;
+
+  const hypotheticalCook: ActiveCook = {
+    ...cook,
+    config: {
+      ...cook.config,
+      environment: { ...cook.config.environment },
+    },
+    probes: cook.probes.map((p) => ({ ...p })),
+    logs: cook.logs.map((l) => ({ ...l })),
+    pitEvents: sortedPitEvents.map((e) => ({ ...e })),
+    ...(cook.actualWrap ? { actualWrap: { ...cook.actualWrap } } : {}),
+    calibrationSnapshot: { ...cook.calibrationSnapshot },
+  };
+
+  if (scenario.kind === 'pit_delta') {
+    const currentPit = getPitTempAtTime(eventTime, cook.config.pitTempF, sortedPitEvents);
+    targetPitTempF = Math.min(450, Math.max(150, Math.round(currentPit + scenario.deltaF)));
+    hypotheticalCook.pitEvents.push({
+      timestamp: eventTime,
+      pitTempF: targetPitTempF,
+    });
+  } else {
+    wrapStrategy = scenario.strategy;
+    hypotheticalCook.actualWrap = {
+      strategy: scenario.strategy,
+      timestamp: eventTime,
+    };
+  }
+
+  const prediction = predictCook(hypotheticalCook, nowMs);
+  const deltaPullMin = Math.round((prediction.projectedPullAt - baseline.projectedPullAt) / 60_000);
+
+  return {
+    scenario,
+    baselinePullAt: baseline.projectedPullAt,
+    baselineCompletionAt: baseline.projectedCompletionAt,
+    projectedPullAt: prediction.projectedPullAt,
+    projectedCompletionAt: prediction.projectedCompletionAt,
+    deltaPullMin,
+    targetPitTempF,
+    wrapStrategy,
+    prediction,
+  };
+}
+
+/**
+ * Computes recent temperature rise rate (°F/hr) using OLS slope over recent points.
+ * Returns `null` when fewer than 2 distinct points exist or the time span is under 5 minutes.
+ */
+export function computeRecentRiseRateFPerHr(
+  logs: Array<{ timestamp: number; tempF: number }>,
+  windowMinutes: number = 90
+): number | null {
+  if (!logs || logs.length < 2) return null;
+
+  const sorted = [...logs].sort((a, b) => a.timestamp - b.timestamp);
+  const deduped = deduplicateByTimestamp(sorted);
+  if (deduped.length < 2) return null;
+
+  const latest = deduped[deduped.length - 1];
+  const cutoff = latest.timestamp - Math.max(10, windowMinutes) * 60_000;
+  let windowPts = deduped.filter((pt) => pt.timestamp >= cutoff);
+
+  if (windowPts.length < 2) {
+    windowPts = deduped.slice(-2);
+  }
+
+  const spanMinutes = (windowPts[windowPts.length - 1].timestamp - windowPts[0].timestamp) / 60_000;
+  if (spanMinutes < 5) return null;
+
+  const t0 = windowPts[0].timestamp;
+  const xs = windowPts.map((pt) => (pt.timestamp - t0) / 3_600_000);
+  const ys = windowPts.map((pt) => pt.tempF);
+  const n = xs.length;
+  const meanX = xs.reduce((a, b) => a + b, 0) / n;
+  const meanY = ys.reduce((a, b) => a + b, 0) / n;
+
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - meanX;
+    num += dx * (ys[i] - meanY);
+    den += dx * dx;
+  }
+
+  if (den <= 1e-9) return null;
+  const rounded = Math.round((num / den) * 10) / 10;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+/**
+ * Determines whether evaporative stall is actively occurring on a stall-prone cut.
+ */
+export function isStallActive(cook: ActiveCook, prediction: CookPrediction): boolean {
+  const profile = CUT_PROFILES[cook.config.cut];
+  if (!profile || profile.stallIntensity < 0.5) return false;
+
+  const currentTemp = prediction.currentTempF;
+  if (currentTemp < 145 || currentTemp > 182 || currentTemp >= cook.config.targetPullTempF - 2) {
+    return false;
+  }
+
+  // Foil eliminates evaporative cooling once applied or auto-triggered
+  if (cook.actualWrap?.strategy === 'foil') return false;
+  if (
+    !cook.actualWrap &&
+    cook.config.wrapStrategy === 'foil' &&
+    currentTemp >= cook.config.wrapTriggerTempF
+  ) {
+    return false;
+  }
+
+  const tracked = extractTrackedSeries(cook.logs, cook.probes, cook.trackingMode);
+  const riseRate = computeRecentRiseRateFPerHr(tracked);
+  if (riseRate !== null) {
+    return riseRate <= 6.0;
+  }
+
+  return prediction.currentStage === 'stall';
 }

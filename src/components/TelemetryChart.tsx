@@ -1,4 +1,9 @@
 import React, { useMemo, useState } from 'react';
+import {
+  computeRecentRiseRateFPerHr,
+  extractTrackedSeries,
+  isStallActive,
+} from '../thermodynamics';
 import type { ActiveCook, CookPrediction } from '../types';
 
 interface TelemetryChartProps {
@@ -43,11 +48,18 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ cook, prediction
     return { startMs, endMs, totalSpanMs, minTemp, maxTemp, tempSpan };
   }, [cook, prediction]);
 
+  const riseRateFPerHr = useMemo(() => {
+    const tracked = extractTrackedSeries(cook.logs, cook.probes, cook.trackingMode);
+    return computeRecentRiseRateFPerHr(tracked);
+  }, [cook.logs, cook.probes, cook.trackingMode]);
+
+  const stallActive = useMemo(() => isStallActive(cook, prediction), [cook, prediction]);
+
   const width = 370;
-  const height = 210;
+  const height = 216;
   const padLeft = 36;
   const padRight = 14;
-  const padTop = 18;
+  const padTop = 26;
   const padBottom = 26;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
@@ -82,41 +94,177 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ cook, prediction
     chartData.endMs,
   ];
 
-  const wrapX =
-    cook.actualWrap && cook.actualWrap.strategy !== 'bare'
-      ? toX(cook.actualWrap.timestamp)
-      : null;
+  const eventMarkers = useMemo(() => {
+    type MarkerItem = {
+      key: string;
+      x: number;
+      label: string;
+      color: string;
+      timestamp: number;
+    };
+    const items: MarkerItem[] = [];
+
+    const sortedPitEvents = [...(cook.pitEvents || [])].sort((a, b) => a.timestamp - b.timestamp);
+    let prevPit: number | null = cook.config.pitTempF;
+    sortedPitEvents.forEach((evt, idx) => {
+      const isInitialBaseline =
+        Math.abs(evt.timestamp - cook.startedAt) < 60_000 && evt.pitTempF === cook.config.pitTempF;
+      if (isInitialBaseline) return;
+      if (evt.timestamp < chartData.startMs || evt.timestamp > chartData.endMs) return;
+      if (prevPit !== null && evt.pitTempF === prevPit) return;
+      prevPit = evt.pitTempF;
+      items.push({
+        key: `pit-${evt.timestamp}-${idx}`,
+        x: toX(evt.timestamp),
+        label: `${evt.pitTempF}°`,
+        color: '#38BDF8',
+        timestamp: evt.timestamp,
+      });
+    });
+
+    if (
+      cook.actualWrap &&
+      cook.actualWrap.strategy !== 'bare' &&
+      cook.actualWrap.timestamp >= chartData.startMs &&
+      cook.actualWrap.timestamp <= chartData.endMs
+    ) {
+      items.push({
+        key: `wrap-${cook.actualWrap.timestamp}`,
+        x: toX(cook.actualWrap.timestamp),
+        label: cook.actualWrap.strategy === 'foil' ? 'Foil' : 'Paper',
+        color: '#F59E0B',
+        timestamp: cook.actualWrap.timestamp,
+      });
+    }
+
+    items.sort((a, b) => a.timestamp - b.timestamp);
+
+    const rowLastX = [-Infinity, -Infinity];
+    const minGapPx = 38;
+    return items.map((item) => {
+      let labelY: number | null = null;
+      const inTargetZone = item.x > width - padRight - 72;
+      if (!inTargetZone && item.x - rowLastX[0] >= minGapPx) {
+        labelY = 10;
+        rowLastX[0] = item.x;
+      } else if (item.x - rowLastX[1] >= minGapPx) {
+        labelY = 21;
+        rowLastX[1] = item.x;
+      }
+      const textAnchor: 'start' | 'middle' | 'end' =
+        item.x < padLeft + 24
+          ? 'start'
+          : item.x > width - padRight - 28
+            ? 'end'
+            : 'middle';
+      return { ...item, labelY, textAnchor };
+    });
+  }, [cook.pitEvents, cook.actualWrap, cook.startedAt, cook.config.pitTempF, chartData]);
 
   return (
     <div>
+      {/* Compact Telemetry Pill Bar: Live °F/hr & Stall Active */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          marginBottom: 8,
           gap: 8,
+          marginBottom: 8,
+          flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#E5E7EB' }}>
-            <span style={{ width: 12, height: 2.5, backgroundColor: '#FFFFFF', display: 'inline-block' }} />
-            ACTUAL
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <span
+            className="tabular-nums"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '3px 9px',
+              borderRadius: 999,
+              backgroundColor: '#151515',
+              border: '1px solid #2E2E2E',
+              fontSize: 11,
+              fontWeight: 800,
+              color: riseRateFPerHr === null ? '#6B7280' : '#E5E7EB',
+            }}
+          >
+            {riseRateFPerHr === null
+              ? '— °F/hr'
+              : `${riseRateFPerHr > 0 ? '+' : ''}${riseRateFPerHr.toFixed(1)}°F/hr`}
           </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#FF5500' }}>
+
+          {stallActive && (
             <span
+              className="micro-label"
               style={{
-                width: 12,
-                borderTop: '2px dashed #FF5500',
-                display: 'inline-block',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '3px 9px',
+                borderRadius: 999,
+                backgroundColor: 'rgba(255, 85, 0, 0.16)',
+                border: '1px solid #FF5500',
+                fontSize: 10,
+                fontWeight: 800,
+                color: '#FF5500',
               }}
-            />
-            PROJECTED
-          </span>
+            >
+              <span
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 999,
+                  backgroundColor: '#F59E0B',
+                  display: 'inline-block',
+                }}
+              />
+              STALL ACTIVE
+            </span>
+          )}
         </div>
+
         <span className="micro-label" style={{ color: '#9CA3AF', fontSize: 10 }}>
           {prediction.modelDeltaLabel}
         </span>
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          marginBottom: 6,
+          flexWrap: 'wrap',
+        }}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#E5E7EB' }}>
+          <span style={{ width: 12, height: 2.5, backgroundColor: '#FFFFFF', display: 'inline-block' }} />
+          ACTUAL
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#FF5500' }}>
+          <span
+            style={{
+              width: 12,
+              borderTop: '2px dashed #FF5500',
+              display: 'inline-block',
+            }}
+          />
+          PROJECTED
+        </span>
+        {eventMarkers.length > 0 && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: '#9CA3AF' }}>
+            <span
+              style={{
+                width: 10,
+                borderTop: '1.5px dashed #38BDF8',
+                display: 'inline-block',
+              }}
+            />
+            EVENTS
+          </span>
+        )}
       </div>
 
       <svg
@@ -178,29 +326,33 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ cook, prediction
           TARGET {cook.config.targetPullTempF}°F
         </text>
 
-        {/* Wrap Event Vertical Marker */}
-        {wrapX !== null && wrapX >= padLeft && wrapX <= width - padRight && (
-          <g>
+        {/* Logged Event Vertical Markers (Pit Temp & Wrap) */}
+        {eventMarkers.map((marker) => (
+          <g key={marker.key}>
             <line
-              x1={wrapX}
+              x1={marker.x}
               y1={padTop}
-              x2={wrapX}
+              x2={marker.x}
               y2={padTop + plotH}
-              stroke="#F59E0B"
-              strokeWidth={1.2}
+              stroke={marker.color}
+              strokeWidth={1.1}
               strokeDasharray="3 3"
+              strokeOpacity={0.75}
             />
-            <text
-              x={wrapX + 4}
-              y={padTop + 10}
-              fill="#F59E0B"
-              fontSize={9}
-              fontWeight={700}
-            >
-              WRAPPED
-            </text>
+            {marker.labelY !== null && (
+              <text
+                x={marker.x}
+                y={marker.labelY}
+                textAnchor={marker.textAnchor}
+                fill={marker.color}
+                fontSize={8.5}
+                fontWeight={700}
+              >
+                {marker.label}
+              </text>
+            )}
           </g>
-        )}
+        ))}
 
         {/* Dashed Orange Projected Multi-Stage Curve */}
         {prediction.projectedCurve.length >= 2 && (

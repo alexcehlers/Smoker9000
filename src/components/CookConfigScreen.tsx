@@ -2,8 +2,13 @@ import React, { useMemo, useState } from 'react';
 import {
   Beef,
   Bird,
+  Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
+  Clock,
+  Copy,
   Flame,
   Loader2,
   MapPin,
@@ -11,11 +16,19 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import {
+  buildCookTimeline,
+  copyTextWithFallback,
+  formatShareableTimelineText,
+  formatTimelineStamp,
+  type TimelineMode,
+} from '../reminders';
+import {
   ATTRIBUTES_BY_CATEGORY,
   CUT_PROFILES,
   CUTS_BY_CATEGORY,
   computeLocalBoilingPointF,
   computeRecommendedPullTempF,
+  estimateCutThicknessIn,
   previewConfigPrediction,
 } from '../thermodynamics';
 import type {
@@ -26,6 +39,7 @@ import type {
   MeatCategory,
   MeatCut,
   SmokerCalibration,
+  SurfacePrep,
   WrapStrategy,
 } from '../types';
 import { syncLiveEnvironment } from '../weather';
@@ -55,7 +69,9 @@ function buildDefaultConfig(
     wrapStrategy: profile.defaultWrap,
     weightLb: profile.defaultWeightLb,
     pitTempF: profile.defaultPitTempF,
-    startingTempF: 40,
+    startingTempF: 38,
+    startTempF: 38,
+    surfacePrep: 'none',
     restMinutes: profile.defaultRestMinutes,
     wrapTriggerTempF: 165,
     environment: env,
@@ -65,6 +81,18 @@ function buildDefaultConfig(
 
 function formatClock(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function toLocalDateTimeInput(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function parseLocalDateTimeInput(value: string): number | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
@@ -83,6 +111,26 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncConfirmModal, setSyncConfirmModal] = useState<EnvironmentConditions | null>(null);
   const [calibrationOpen, setCalibrationOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [scheduleMode, setScheduleMode] = useState<TimelineMode>('start_now');
+  const [preheatMinutes, setPreheatMinutes] = useState<number>(20);
+  const [reverseSearMinutes, setReverseSearMinutes] = useState<number>(0);
+  const [serveAtInput, setServeAtInput] = useState<string>(() => {
+    const d = new Date();
+    d.setHours(18, 0, 0, 0);
+    if (d.getTime() < Date.now() + 3_600_000) d.setDate(d.getDate() + 1);
+    return toLocalDateTimeInput(d.getTime());
+  });
+  const [copiedTimeline, setCopiedTimeline] = useState(false);
+
+  const estimatedThicknessIn = useMemo(
+    () => estimateCutThicknessIn(config.cut, config.weightLb),
+    [config.cut, config.weightLb]
+  );
+  const activeThicknessIn = config.thicknessIn ?? estimatedThicknessIn;
+  const activeStartTempF = config.startTempF ?? config.startingTempF;
+  const activeSurfacePrep: SurfacePrep = config.surfacePrep ?? 'none';
+  const activeArchetype = CUT_PROFILES[config.cut].archetype;
 
   const recommendedPullTempF = useMemo(
     () => computeRecommendedPullTempF(config.cut, config.environment.altitudeFt),
@@ -112,6 +160,7 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
       weightLb: profile.defaultWeightLb,
       pitTempF: profile.defaultPitTempF,
       restMinutes: profile.defaultRestMinutes,
+      thicknessIn: undefined,
       targetPullTempF: computeRecommendedPullTempF(nextCut, prev.environment.altitudeFt),
     }));
   };
@@ -125,6 +174,7 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
       weightLb: profile.defaultWeightLb,
       pitTempF: profile.defaultPitTempF,
       restMinutes: profile.defaultRestMinutes,
+      thicknessIn: undefined,
       targetPullTempF: computeRecommendedPullTempF(cut, prev.environment.altitudeFt),
     }));
   };
@@ -167,6 +217,27 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
 
   const attrGroup = ATTRIBUTES_BY_CATEGORY[config.category];
   const estHours = Math.max(0.1, (previewPrediction.projectedPullAt - Date.now()) / 3_600_000);
+  const serveTargetMs = parseLocalDateTimeInput(serveAtInput) ?? undefined;
+  const timeline = useMemo(
+    () =>
+      buildCookTimeline(config, previewPrediction, {
+        mode: scheduleMode,
+        targetTimeMs: scheduleMode === 'serve_at' ? serveTargetMs : undefined,
+        nowMs: Date.now(),
+        preheatMinutes,
+        reverseSearMinutes,
+      }),
+    [config, previewPrediction, scheduleMode, serveTargetMs, preheatMinutes, reverseSearMinutes]
+  );
+
+  const handleCopyTimeline = async () => {
+    const text = formatShareableTimelineText(config, timeline, previewPrediction);
+    const ok = await copyTextWithFallback(text);
+    if (ok) {
+      setCopiedTimeline(true);
+      window.setTimeout(() => setCopiedTimeline(false), 2200);
+    }
+  };
 
   return (
     <div style={{ padding: '14px 16px 28px', display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -231,6 +302,225 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
           <SlidersHorizontal size={18} />
         </button>
       </header>
+
+      {/* Schedule Mode: Start Now / Serve At Reverse Scheduler */}
+      <section className="tactical-card" style={{ padding: 14 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginBottom: 10,
+            gap: 8,
+          }}
+        >
+          <span className="micro-label" style={{ color: '#9CA3AF', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <Clock size={12} color="#FF5500" />
+            SCHEDULE
+          </span>
+          <span className="micro-label tabular-nums" style={{ color: '#6B7280', fontSize: 10 }}>
+            EST {estHours.toFixed(1)}H COOK
+          </span>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 6,
+            backgroundColor: '#131313',
+            border: '1px solid #2A2A2A',
+            borderRadius: 12,
+            padding: 4,
+          }}
+        >
+          {(
+            [
+              { id: 'start_now', label: 'START NOW' },
+              { id: 'serve_at', label: 'SERVE AT' },
+            ] as const
+          ).map((opt) => {
+            const active = scheduleMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  if (opt.id === 'serve_at' && !parseLocalDateTimeInput(serveAtInput)) {
+                    setServeAtInput(toLocalDateTimeInput(previewPrediction.projectedCompletionAt));
+                  }
+                  setScheduleMode(opt.id);
+                }}
+                className="btn-press"
+                style={{
+                  backgroundColor: active ? '#FF5500' : 'transparent',
+                  color: active ? '#FFFFFF' : '#9CA3AF',
+                  border: 'none',
+                  borderRadius: 9,
+                  minHeight: 44,
+                  fontSize: 12,
+                  fontWeight: 800,
+                  letterSpacing: '0.07em',
+                  cursor: 'pointer',
+                }}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {scheduleMode === 'serve_at' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
+            <div>
+              <label
+                className="micro-label"
+                style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}
+              >
+                TARGET SERVE DATE &amp; TIME
+              </label>
+              <input
+                type="datetime-local"
+                className="tactical-input"
+                value={serveAtInput}
+                onChange={(e) => setServeAtInput(e.target.value)}
+                style={{ minHeight: 44, fontSize: 16 }}
+              />
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div>
+                <label
+                  className="micro-label"
+                  style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}
+                >
+                  PREHEAT (MIN)
+                </label>
+                <NumericInput
+                  value={preheatMinutes}
+                  min={0}
+                  max={120}
+                  step={5}
+                  integer
+                  suffix="M"
+                  ariaLabel="Preheat buffer minutes"
+                  onChange={setPreheatMinutes}
+                />
+              </div>
+              <div>
+                <label
+                  className="micro-label"
+                  style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}
+                >
+                  REVERSE SEAR (MIN)
+                </label>
+                <NumericInput
+                  value={reverseSearMinutes}
+                  min={0}
+                  max={60}
+                  step={5}
+                  integer
+                  suffix="M"
+                  ariaLabel="Reverse sear minutes"
+                  onChange={setReverseSearMinutes}
+                />
+              </div>
+            </div>
+
+            {timeline.pastWarning && (
+              <div
+                style={{
+                  backgroundColor: 'rgba(239, 68, 68, 0.14)',
+                  border: '1px solid rgba(239, 68, 68, 0.45)',
+                  borderRadius: 10,
+                  padding: '8px 10px',
+                  fontSize: 12,
+                  color: '#FCA5A5',
+                  fontWeight: 600,
+                  lineHeight: 1.4,
+                }}
+              >
+                {timeline.pastWarning}
+              </div>
+            )}
+
+            <div
+              style={{
+                backgroundColor: '#151515',
+                border: '1px solid #2A2A2A',
+                borderRadius: 12,
+                padding: '6px 10px',
+                display: 'flex',
+                flexDirection: 'column',
+              }}
+            >
+              {timeline.milestones.map((m, idx) => (
+                <div
+                  key={`${m.kind}-${idx}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '7px 0',
+                    borderTop: idx === 0 ? 'none' : '1px solid #232323',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: m.kind === 'serve' ? '#34D399' : '#FFFFFF' }}>
+                      {m.label}
+                    </div>
+                    <div style={{ fontSize: 11, color: '#9CA3AF' }}>{m.detail}</div>
+                  </div>
+                  <div
+                    className="font-display tabular-nums"
+                    style={{
+                      fontSize: 17,
+                      fontWeight: 700,
+                      color:
+                        m.kind === 'preheat' || m.kind === 'meat_on'
+                          ? timeline.startsInPast
+                            ? '#FCA5A5'
+                            : '#FF5500'
+                          : m.kind === 'serve'
+                            ? '#34D399'
+                            : '#E5E7EB',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {formatTimelineStamp(m.timestampMs, timeline.preheatMs)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={handleCopyTimeline}
+          className="btn-press"
+          style={{
+            width: '100%',
+            minHeight: 44,
+            marginTop: 10,
+            backgroundColor: copiedTimeline ? '#1B3B2B' : '#151515',
+            border: copiedTimeline ? '1px solid #34D399' : '1px solid #2E2E2E',
+            borderRadius: 12,
+            color: copiedTimeline ? '#34D399' : '#E5E7EB',
+            fontSize: 12,
+            fontWeight: 800,
+            letterSpacing: '0.06em',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6,
+          }}
+        >
+          {copiedTimeline ? <Check size={15} /> : <Copy size={15} color="#FF5500" />}
+          {copiedTimeline ? 'TIMELINE COPIED' : 'COPY TIMELINE FOR TEXT'}
+        </button>
+      </section>
 
       {/* 1. MEAT SELECTION */}
       <section className="tactical-card" style={{ padding: 14 }}>
@@ -438,59 +728,255 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.25fr', gap: 10 }}>
-            <div>
-              <label className="micro-label" style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}>
-                START TEMP (°F)
-              </label>
-              <NumericInput
-                value={config.startingTempF}
-                min={30}
-                max={140}
-                integer
-                suffix="°F"
-                ariaLabel="Starting meat temperature"
-                onChange={(val) => setConfig((p) => ({ ...p, startingTempF: val }))}
-              />
-            </div>
-            <div>
-              <label className="micro-label" style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}>
-                REST HOLD (MIN)
-              </label>
-              <NumericInput
-                value={config.restMinutes}
-                min={0}
-                max={360}
-                step={5}
-                integer
-                suffix="M"
-                ariaLabel="Rest hold minutes"
-                onChange={(val) => setConfig((p) => ({ ...p, restMinutes: val }))}
-              />
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, marginTop: 6 }}>
-                {[15, 30, 60, 120].map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setConfig((p) => ({ ...p, restMinutes: m }))}
-                    style={{
-                      backgroundColor: config.restMinutes === m ? 'rgba(255, 85, 0, 0.16)' : '#151515',
-                      border: config.restMinutes === m ? '1px solid #FF5500' : '1px solid #2A2A2A',
-                      color: config.restMinutes === m ? '#FF5500' : '#9CA3AF',
-                      borderRadius: 7,
-                      padding: '4px 2px',
-                      fontSize: 10,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {m}m
-                  </button>
-                ))}
-              </div>
+          <div>
+            <label className="micro-label" style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}>
+              REST HOLD (MIN)
+            </label>
+            <NumericInput
+              value={config.restMinutes}
+              min={0}
+              max={360}
+              step={5}
+              integer
+              suffix="M"
+              ariaLabel="Rest hold minutes"
+              onChange={(val) => setConfig((p) => ({ ...p, restMinutes: val }))}
+            />
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, marginTop: 7 }}>
+              {[15, 30, 60, 120].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setConfig((p) => ({ ...p, restMinutes: m }))}
+                  className="btn-press"
+                  style={{
+                    backgroundColor: config.restMinutes === m ? 'rgba(255, 85, 0, 0.16)' : '#151515',
+                    border: config.restMinutes === m ? '1px solid #FF5500' : '1px solid #2A2A2A',
+                    color: config.restMinutes === m ? '#FF5500' : '#9CA3AF',
+                    borderRadius: 9,
+                    padding: '6px 4px',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    minHeight: 36,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {m}m
+                </button>
+              ))}
             </div>
           </div>
         </div>
+      </section>
+
+      {/* Collapsible Advanced Cut Physics */}
+      <section className="tactical-card" style={{ overflow: 'hidden' }}>
+        <button
+          type="button"
+          onClick={() => setAdvancedOpen((v) => !v)}
+          aria-expanded={advancedOpen}
+          style={{
+            width: '100%',
+            minHeight: 48,
+            background: 'transparent',
+            border: 'none',
+            padding: '12px 14px',
+            color: '#FFFFFF',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            cursor: 'pointer',
+          }}
+        >
+          <span className="micro-label" style={{ color: '#9CA3AF' }}>
+            ADVANCED CUT PHYSICS
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span
+              className="tabular-nums"
+              style={{ fontSize: 11, fontWeight: 700, color: '#FF5500', letterSpacing: '0.04em' }}
+            >
+              {activeThicknessIn.toFixed(1)}&quot; &bull; {activeStartTempF}°F &bull;{' '}
+              {activeSurfacePrep === 'dry_brine'
+                ? 'DRY'
+                : activeSurfacePrep === 'wet_brine'
+                  ? 'WET'
+                  : 'NONE'}
+            </span>
+            {advancedOpen ? (
+              <ChevronUp size={16} color="#9CA3AF" />
+            ) : (
+              <ChevronDown size={16} color="#9CA3AF" />
+            )}
+          </div>
+        </button>
+
+        {advancedOpen && (
+          <div
+            style={{
+              padding: '0 14px 14px',
+              borderTop: '1px solid #2A2A2A',
+              paddingTop: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: 5,
+                }}
+              >
+                <label className="micro-label" style={{ color: '#6B7280', fontSize: 10 }}>
+                  THICKNESS (IN) &bull; {activeArchetype.toUpperCase()}
+                </label>
+                {typeof config.thicknessIn === 'number' ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfig((p) => ({ ...p, thicknessIn: undefined }))}
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      padding: 0,
+                      color: '#FF5500',
+                      fontSize: 10,
+                      fontWeight: 700,
+                      letterSpacing: '0.06em',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    RESET AUTO ({estimatedThicknessIn.toFixed(1)}&quot;)
+                  </button>
+                ) : (
+                  <span className="micro-label" style={{ color: '#6B7280', fontSize: 10 }}>
+                    AUTO {estimatedThicknessIn.toFixed(1)}&quot;
+                  </span>
+                )}
+              </div>
+              <NumericInput
+                value={activeThicknessIn}
+                min={0.5}
+                max={10}
+                step={0.1}
+                showSteppers
+                suffix="IN"
+                ariaLabel="Cut thickness in inches"
+                onChange={(val) => setConfig((p) => ({ ...p, thicknessIn: val }))}
+              />
+            </div>
+
+            <div>
+              <label
+                className="micro-label"
+                style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}
+              >
+                START TEMP (°F)
+              </label>
+              <NumericInput
+                value={activeStartTempF}
+                min={30}
+                max={140}
+                step={1}
+                integer
+                showSteppers
+                suffix="°F"
+                ariaLabel="Starting meat temperature"
+                onChange={(val) =>
+                  setConfig((p) => ({ ...p, startTempF: val, startingTempF: val }))
+                }
+              />
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, 1fr)',
+                  gap: 6,
+                  marginTop: 7,
+                }}
+              >
+                {[
+                  { val: 38, label: '38° FRIDGE' },
+                  { val: 50, label: '50° RESTED' },
+                  { val: 60, label: '60° WARM' },
+                ].map((opt) => {
+                  const active = activeStartTempF === opt.val;
+                  return (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() =>
+                        setConfig((p) => ({
+                          ...p,
+                          startTempF: opt.val,
+                          startingTempF: opt.val,
+                        }))
+                      }
+                      className="btn-press"
+                      style={{
+                        backgroundColor: active ? 'rgba(255, 85, 0, 0.16)' : '#151515',
+                        border: active ? '1px solid #FF5500' : '1px solid #2A2A2A',
+                        color: active ? '#FF5500' : '#9CA3AF',
+                        borderRadius: 9,
+                        padding: '8px 4px',
+                        minHeight: 40,
+                        fontSize: 10,
+                        fontWeight: 700,
+                        letterSpacing: '0.04em',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label
+                className="micro-label"
+                style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}
+              >
+                SURFACE PREP
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                {(
+                  [
+                    { id: 'none', label: 'NONE' },
+                    { id: 'dry_brine', label: 'DRY BRINE' },
+                    { id: 'wet_brine', label: 'WET BRINE' },
+                  ] as const
+                ).map((prep) => {
+                  const active = activeSurfacePrep === prep.id;
+                  return (
+                    <button
+                      key={prep.id}
+                      type="button"
+                      onClick={() => setConfig((p) => ({ ...p, surfacePrep: prep.id }))}
+                      className="btn-press"
+                      style={{
+                        backgroundColor: active ? 'rgba(255, 85, 0, 0.16)' : '#151515',
+                        border: active ? '1.5px solid #FF5500' : '1px solid #2E2E2E',
+                        color: active ? '#FFFFFF' : '#9CA3AF',
+                        borderRadius: 12,
+                        minHeight: 44,
+                        padding: '8px 4px',
+                        fontSize: 11,
+                        fontWeight: 800,
+                        letterSpacing: '0.05em',
+                      }}
+                    >
+                      {prep.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 6. ENVIRONMENT */}
@@ -662,21 +1148,42 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
               borderRadius: 12,
               padding: '9px 11px',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8,
-              flexWrap: 'wrap',
+              flexDirection: 'column',
+              gap: 4,
             }}
           >
-            <div className="micro-label" style={{ color: '#6B7280', fontSize: 10 }}>
-              BOIL {localBoilingPointF.toFixed(1)}°F &bull; AIR {previewPrediction.airDensityPct}%
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div className="micro-label" style={{ color: '#6B7280', fontSize: 10 }}>
+                BOIL {localBoilingPointF.toFixed(1)}°F &bull; AIR {previewPrediction.airDensityPct}%
+              </div>
+              <div className="tabular-nums" style={{ fontSize: 12, fontWeight: 700 }}>
+                EST {estHours.toFixed(1)}H &bull; PULL {formatClock(previewPrediction.projectedPullAt)} &bull; SERVE{' '}
+                <span style={{ color: '#34D399' }}>
+                  {formatClock(previewPrediction.projectedCompletionAt)}
+                </span>
+              </div>
             </div>
-            <div className="tabular-nums" style={{ fontSize: 12, fontWeight: 700 }}>
-              EST {estHours.toFixed(1)}H &bull; PULL {formatClock(previewPrediction.projectedPullAt)} &bull; SERVE{' '}
-              <span style={{ color: '#34D399' }}>
-                {formatClock(previewPrediction.projectedCompletionAt)}
-              </span>
-            </div>
+            {previewPrediction.collagenTenderWindow && (
+              <div
+                className="micro-label"
+                style={{ color: '#9CA3AF', fontSize: 10 }}
+              >
+                PROBE-TENDER WINDOW:{' '}
+                <strong style={{ color: '#FFFFFF' }}>
+                  {previewPrediction.collagenTenderWindow.checkStartF}°–
+                  {previewPrediction.collagenTenderWindow.ceilingF}°F
+                </strong>{' '}
+                (PEAK ~{previewPrediction.collagenTenderWindow.peakTenderF}°F)
+              </div>
+            )}
           </div>
         </div>
 
@@ -732,11 +1239,17 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
           }}
         >
           <span>
-            EST <strong style={{ color: '#FFFFFF' }}>{estHours.toFixed(1)}h</strong> &bull; PULL{' '}
-            <strong style={{ color: '#FFFFFF' }}>{formatClock(previewPrediction.projectedPullAt)}</strong>
+            {scheduleMode === 'serve_at' ? 'START ' : 'EST '}
+            <strong style={{ color: scheduleMode === 'serve_at' && timeline.startsInPast ? '#FCA5A5' : '#FFFFFF' }}>
+              {scheduleMode === 'serve_at'
+                ? formatTimelineStamp(timeline.meatOnMs, Date.now())
+                : `${estHours.toFixed(1)}h`}
+            </strong>{' '}
+            &bull; PULL{' '}
+            <strong style={{ color: '#FFFFFF' }}>{formatClock(timeline.pullMs)}</strong>
           </span>
           <span>
-            SERVE <strong style={{ color: '#34D399' }}>{formatClock(previewPrediction.projectedCompletionAt)}</strong>
+            SERVE <strong style={{ color: '#34D399' }}>{formatClock(timeline.serveMs)}</strong>
           </span>
         </div>
         <button

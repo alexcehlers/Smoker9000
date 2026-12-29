@@ -22,6 +22,16 @@ export type CutAttribute =
 
 export type WrapStrategy = 'bare' | 'paper' | 'foil';
 
+export type GeometryArchetype = 'compact' | 'cylinder' | 'slab' | 'spatchcocked';
+
+export type SurfacePrep = 'none' | 'dry_brine' | 'wet_brine';
+
+export interface CollagenTenderWindow {
+  checkStartF: number;
+  peakTenderF: number;
+  ceilingF: number;
+}
+
 export type ProbeTrackingMode = 'primary' | 'coldest';
 
 export interface EnvironmentConditions {
@@ -45,6 +55,9 @@ export interface CookConfig {
   wrapTriggerTempF: number;
   environment: EnvironmentConditions;
   targetPullTempF: number;
+  thicknessIn?: number;
+  startTempF?: number;
+  surfacePrep?: SurfacePrep;
 }
 
 export interface CookPreset {
@@ -153,4 +166,7 @@ export interface CookPrediction {
   airDensityPct: number;
   estimatedStallTempF: number;
   boilingPointWarning: string | null;
+  estimatedThicknessIn: number;
+  effectiveStartTempF: number;
+  collagenTenderWindow: CollagenTenderWindow | null;
 }

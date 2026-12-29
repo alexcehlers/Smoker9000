@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CALIBRATION } from './storage';
 import {
+  CUT_PROFILES,
   computeBarometricPressureRatio,
+  computeBoneShieldingFactor,
+  computeCollagenTenderWindow,
   computeLocalBoilingPointF,
+  computeRecentRiseRateFPerHr,
   computeRecommendedPullTempF,
+  estimateCutThicknessIn,
+  isStallActive,
   predictCook,
   previewConfigPrediction,
+  simulateWhatIfScenario,
 } from './thermodynamics';
 import type { ActiveCook, CookConfig } from './types';
 
@@ -331,5 +338,313 @@ describe('thermodynamics engine', () => {
       startMs
     );
     expect(safeTarget.boilingPointWarning).toBeNull();
+  });
+
+  it('scales diffusion by thickness L^2 and applies bone shielding', () => {
+    const startMs = 1_700_000_000_000;
+
+    // Every existing cut ID has a geometry archetype & positive estimated thickness
+    for (const profile of Object.values(CUT_PROFILES)) {
+      expect(['compact', 'cylinder', 'slab', 'spatchcocked']).toContain(profile.archetype);
+      expect(estimateCutThicknessIn(profile.cut, profile.defaultWeightLb)).toBeGreaterThanOrEqual(0.5);
+    }
+
+    const thin = previewConfigPrediction(
+      makeBaseConfig({ weightLb: 14, thicknessIn: 1.8, wrapStrategy: 'foil' }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+    const thick = previewConfigPrediction(
+      makeBaseConfig({ weightLb: 14, thicknessIn: 3.6, wrapStrategy: 'foil' }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+
+    const thinHours = (thin.projectedPullAt - startMs) / 3_600_000;
+    const thickHours = (thick.projectedPullAt - startMs) / 3_600_000;
+    expect(thin.estimatedThicknessIn).toBe(1.8);
+    expect(thick.estimatedThicknessIn).toBe(3.6);
+    // Doubling thickness scales diffusion strongly (> 2.8x, approaching L^2 = 4x)
+    expect(thickHours / thinHours).toBeGreaterThan(2.8);
+
+    // Bone-in pork butt experiences bone shielding compared to boneless at same weight
+    expect(computeBoneShieldingFactor('shoulder_butt', 'bone_in')).toBeLessThan(
+      computeBoneShieldingFactor('shoulder_butt', 'boneless')
+    );
+    const bonelessButt = previewConfigPrediction(
+      makeBaseConfig({
+        category: 'pork',
+        cut: 'shoulder_butt',
+        attribute: 'boneless',
+        weightLb: 9,
+        wrapStrategy: 'foil',
+      }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+    const boneInButt = previewConfigPrediction(
+      makeBaseConfig({
+        category: 'pork',
+        cut: 'shoulder_butt',
+        attribute: 'bone_in',
+        weightLb: 9,
+        wrapStrategy: 'foil',
+      }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+    expect(boneInButt.projectedPullAt).toBeGreaterThan(bonelessButt.projectedPullAt);
+  });
+
+  it('accounts for startTempF delta between fridge-cold and tempered meat', () => {
+    const startMs = 1_700_000_000_000;
+    const fridge = previewConfigPrediction(
+      makeBaseConfig({ startTempF: 38, startingTempF: 38 }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+    const tempered = previewConfigPrediction(
+      makeBaseConfig({ startTempF: 55, startingTempF: 55 }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+
+    expect(fridge.effectiveStartTempF).toBe(38);
+    expect(tempered.effectiveStartTempF).toBe(55);
+    expect(fridge.projectedPullAt).toBeGreaterThan(tempered.projectedPullAt);
+  });
+
+  it('models stronger early evaporative cooling for wet_brine vs dry_brine', () => {
+    const startMs = 1_700_000_000_000;
+    const dryBrine = previewConfigPrediction(
+      makeBaseConfig({
+        wrapStrategy: 'bare',
+        startTempF: 38,
+        surfacePrep: 'dry_brine',
+      }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+    const wetBrine = previewConfigPrediction(
+      makeBaseConfig({
+        wrapStrategy: 'bare',
+        startTempF: 38,
+        surfacePrep: 'wet_brine',
+      }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+
+    const timeTo140 = (curve: { timestamp: number; tempF: number }[]) =>
+      curve.find((pt) => pt.tempF >= 140)?.timestamp ?? Infinity;
+
+    expect(timeTo140(wetBrine.projectedCurve)).toBeGreaterThan(timeTo140(dryBrine.projectedCurve));
+    expect(wetBrine.projectedPullAt).toBeGreaterThan(dryBrine.projectedPullAt);
+  });
+
+  it('computes high-altitude (5,400 ft) collagen tender window and triggers boiling warning', () => {
+    const startMs = 1_700_000_000_000;
+    const boil5400 = computeLocalBoilingPointF(5400);
+    expect(boil5400).toBeCloseTo(202.064, 2);
+
+    const window5400 = computeCollagenTenderWindow('full_packer', 5400);
+    expect(window5400).not.toBeNull();
+    expect(window5400!.ceilingF).toBeLessThanOrEqual(Math.floor(boil5400 - 2));
+    expect(window5400!.checkStartF).toBeLessThan(window5400!.peakTenderF);
+
+    const windowSea = computeCollagenTenderWindow('full_packer', 0);
+    expect(window5400!.peakTenderF).toBeLessThan(windowSea!.peakTenderF);
+
+    const tooHigh = previewConfigPrediction(
+      makeBaseConfig({
+        targetPullTempF: 201,
+        environment: { altitudeFt: 5400, humidityPct: 30, windMph: 5, ambientTempF: 55 },
+      }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+    expect(tooHigh.boilingPointWarning).not.toBeNull();
+    expect(tooHigh.collagenTenderWindow).toEqual(window5400);
+
+    const safePull = previewConfigPrediction(
+      makeBaseConfig({
+        targetPullTempF: 198,
+        environment: { altitudeFt: 5400, humidityPct: 30, windMph: 5, ambientTempF: 55 },
+      }),
+      DEFAULT_CALIBRATION,
+      startMs
+    );
+    expect(safePull.boilingPointWarning).toBeNull();
+  });
+
+  it('preserves poultry food-safety floors at altitude', () => {
+    const startMs = 1_700_000_000_000;
+    for (const cut of ['whole_turkey', 'spatchcock', 'whole_chicken'] as const) {
+      const rec5400 = computeRecommendedPullTempF(cut, 5400);
+      const rec8000 = computeRecommendedPullTempF(cut, 8000);
+      expect(rec5400).toBeGreaterThanOrEqual(162);
+      expect(rec8000).toBeGreaterThanOrEqual(162);
+      expect(computeCollagenTenderWindow(cut, 5400)).toBeNull();
+
+      const pred = previewConfigPrediction(
+        makeBaseConfig({
+          category: 'poultry',
+          cut,
+          attribute: 'dry_rub',
+          targetPullTempF: rec5400,
+          environment: { altitudeFt: 5400, humidityPct: 30, windMph: 5, ambientTempF: 55 },
+        }),
+        DEFAULT_CALIBRATION,
+        startMs
+      );
+      expect(pred.collagenTenderWindow).toBeNull();
+      expect(pred.boilingPointWarning).toBeNull();
+    }
+  });
+
+  it('hydrates legacy CookConfig payloads omitting optional physics fields', () => {
+    const startMs = 1_700_000_000_000;
+    const legacyCook: ActiveCook = {
+      id: 'legacy-1',
+      config: makeBaseConfig(), // thicknessIn, startTempF, surfacePrep omitted
+      startedAt: startMs,
+      probes: [{ id: 'probe-1', name: 'Probe 1', color: '#FFFFFF', isPrimary: true }],
+      trackingMode: 'primary',
+      logs: [],
+      pitEvents: [{ timestamp: startMs, pitTempF: 225 }],
+      calibrationSnapshot: DEFAULT_CALIBRATION,
+    };
+
+    const pred = predictCook(legacyCook, startMs);
+    expect(pred.estimatedThicknessIn).toBe(CUT_PROFILES.full_packer.refThicknessIn);
+    expect(pred.effectiveStartTempF).toBe(40);
+    expect(pred.collagenTenderWindow).not.toBeNull();
+    expect(pred.projectedPullAt).toBeGreaterThan(startMs);
+  });
+
+  it('simulates What-If +25F and Wrap Foil reductions without mutating input cook', () => {
+    const startMs = 1_700_000_000_000;
+    const nowMs = startMs + 3 * 3_600_000;
+    const cook: ActiveCook = {
+      id: 'whatif-1',
+      config: makeBaseConfig({ wrapStrategy: 'bare', pitTempF: 225, targetPullTempF: 203 }),
+      startedAt: startMs,
+      probes: [{ id: 'probe-1', name: 'Probe 1', color: '#FFFFFF', isPrimary: true }],
+      trackingMode: 'primary',
+      logs: [
+        { id: 'l1', timestamp: startMs + 60 * 60_000, probeId: 'probe-1', tempF: 110 },
+        { id: 'l2', timestamp: startMs + 2 * 3_600_000, probeId: 'probe-1', tempF: 148 },
+        { id: 'l3', timestamp: nowMs, probeId: 'probe-1', tempF: 160 },
+      ],
+      pitEvents: [{ timestamp: startMs, pitTempF: 225 }],
+      calibrationSnapshot: DEFAULT_CALIBRATION,
+    };
+
+    const snapshot = JSON.stringify(cook);
+    const baseline = predictCook(cook, nowMs);
+
+    const plus25 = simulateWhatIfScenario(
+      cook,
+      { kind: 'pit_delta', deltaF: 25, label: '+25°F Pit' },
+      nowMs,
+      baseline
+    );
+    const wrapFoil = simulateWhatIfScenario(
+      cook,
+      { kind: 'wrap', strategy: 'foil', label: 'Wrap Foil' },
+      nowMs,
+      baseline
+    );
+
+    expect(plus25.targetPitTempF).toBe(250);
+    expect(plus25.projectedPullAt).toBeLessThan(baseline.projectedPullAt);
+    expect(plus25.deltaPullMin).toBeLessThan(0);
+
+    expect(wrapFoil.wrapStrategy).toBe('foil');
+    expect(wrapFoil.projectedPullAt).toBeLessThan(baseline.projectedPullAt);
+    expect(wrapFoil.deltaPullMin).toBeLessThan(0);
+
+    // Input cook must remain completely untouched
+    expect(JSON.stringify(cook)).toBe(snapshot);
+  });
+
+  it('computes live rise rate (°F/hr) and guards short or insufficient windows', () => {
+    const t0 = 1_700_000_000_000;
+
+    expect(computeRecentRiseRateFPerHr([])).toBeNull();
+    expect(computeRecentRiseRateFPerHr([{ timestamp: t0, tempF: 120 }])).toBeNull();
+    expect(
+      computeRecentRiseRateFPerHr([
+        { timestamp: t0, tempF: 120 },
+        { timestamp: t0 + 3 * 60_000, tempF: 122 },
+      ])
+    ).toBeNull();
+
+    // +15°F over 60 minutes = +15.0°F/hr
+    expect(
+      computeRecentRiseRateFPerHr([
+        { timestamp: t0, tempF: 120 },
+        { timestamp: t0 + 30 * 60_000, tempF: 127.5 },
+        { timestamp: t0 + 60 * 60_000, tempF: 135 },
+      ])
+    ).toBeCloseTo(15, 1);
+
+    // Plateau / stall at +1°F over 60 minutes = +1.0°F/hr
+    expect(
+      computeRecentRiseRateFPerHr([
+        { timestamp: t0, tempF: 162 },
+        { timestamp: t0 + 30 * 60_000, tempF: 162.5 },
+        { timestamp: t0 + 60 * 60_000, tempF: 163 },
+      ])
+    ).toBeCloseTo(1, 1);
+  });
+
+  it('detects active stall on bare collagen cuts and clears when foil-wrapped, fast-rising, or poultry', () => {
+    const startMs = 1_700_000_000_000;
+    const nowMs = startMs + 5 * 3_600_000;
+
+    const stalledBrisket: ActiveCook = {
+      id: 'stall-1',
+      config: makeBaseConfig({ wrapStrategy: 'bare', targetPullTempF: 203 }),
+      startedAt: startMs,
+      probes: [{ id: 'probe-1', name: 'Probe 1', color: '#FFFFFF', isPrimary: true }],
+      trackingMode: 'primary',
+      logs: [
+        { id: 'l1', timestamp: nowMs - 60 * 60_000, probeId: 'probe-1', tempF: 162 },
+        { id: 'l2', timestamp: nowMs - 30 * 60_000, probeId: 'probe-1', tempF: 163 },
+        { id: 'l3', timestamp: nowMs, probeId: 'probe-1', tempF: 163.5 },
+      ],
+      pitEvents: [{ timestamp: startMs, pitTempF: 225 }],
+      calibrationSnapshot: DEFAULT_CALIBRATION,
+    };
+    const stalledPred = predictCook(stalledBrisket, nowMs);
+    expect(isStallActive(stalledBrisket, stalledPred)).toBe(true);
+
+    const foilBrisket: ActiveCook = {
+      ...stalledBrisket,
+      actualWrap: { strategy: 'foil', timestamp: nowMs - 15 * 60_000 },
+    };
+    expect(isStallActive(foilBrisket, predictCook(foilBrisket, nowMs))).toBe(false);
+
+    const fastBrisket: ActiveCook = {
+      ...stalledBrisket,
+      logs: [
+        { id: 'l1', timestamp: nowMs - 60 * 60_000, probeId: 'probe-1', tempF: 148 },
+        { id: 'l2', timestamp: nowMs, probeId: 'probe-1', tempF: 166 },
+      ],
+    };
+    expect(isStallActive(fastBrisket, predictCook(fastBrisket, nowMs))).toBe(false);
+
+    const poultryCook: ActiveCook = {
+      ...stalledBrisket,
+      config: makeBaseConfig({
+        category: 'poultry',
+        cut: 'whole_turkey',
+        attribute: 'dry_rub',
+        wrapStrategy: 'bare',
+        targetPullTempF: 168,
+      }),
+    };
+    expect(isStallActive(poultryCook, predictCook(poultryCook, nowMs))).toBe(false);
   });
 });
