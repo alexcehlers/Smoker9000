@@ -1,6 +1,6 @@
 {
-  "name": "Smoker9000 Pitmaster Telemetry",
-  "short_name": "Smoker9000",
+  "name": "Meat Master Pitmaster Telemetry",
+  "short_name": "Meat Master",
   "description": "Tactical BBQ pitmaster telemetry and thermodynamic cook prediction.",
   "start_url": "./",
   "scope": "./",

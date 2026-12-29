@@ -42,7 +42,7 @@ export const IdleDashboard: React.FC<IdleDashboardProps> = ({
             color: '#9CA3AF',
           }}
         >
-          SMOKER<span style={{ color: '#FF5500' }}>9000</span>
+          MEAT <span style={{ color: '#FF5500' }}>MASTER</span>
         </span>
 
         <button

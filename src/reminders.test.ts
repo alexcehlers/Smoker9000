@@ -123,7 +123,7 @@ describe('buildCookTimeline & formatShareableTimelineText', () => {
     });
 
     const sms = formatShareableTimelineText(config, timeline, prediction);
-    expect(sms).toContain('SMOKER9000 — FULL PACKER (14 lb @ 225°F)');
+    expect(sms).toContain('MEAT MASTER — FULL PACKER (14 lb @ 225°F)');
     expect(sms).toContain('Preheat Pit');
     expect(sms).toContain('Meat On');
     expect(sms).toContain('Pull From Pit');

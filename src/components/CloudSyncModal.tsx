@@ -254,7 +254,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
             </div>
 
             <div style={{ fontSize: 12, color: '#9CA3AF', marginBottom: 14, lineHeight: 1.45 }}>
-              Local-first storage keeps Smoker9000 instant and offline-ready by the pit. Changes
+              Local-first storage keeps Meat Master instant and offline-ready by the pit. Changes
               automatically sync to your private Supabase database secured with Row-Level Security.
             </div>
 

@@ -263,7 +263,7 @@ export async function exportAllDataJson(): Promise<string> {
 export async function importAllDataJson(jsonText: string): Promise<BackupPayload> {
   const parsed = JSON.parse(jsonText) as Partial<BackupPayload>;
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.archive)) {
-    throw new Error('Invalid Smoker9000 backup file.');
+    throw new Error('Invalid Meat Master backup file.');
   }
   return applyBackupPayload({
     version: 1,

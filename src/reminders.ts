@@ -220,7 +220,7 @@ export function formatShareableTimelineText(
 ): string {
   const cutLabel = CUT_PROFILES[config.cut].label;
   const refMs = timeline.preheatMs;
-  const header = `SMOKER9000 — ${cutLabel} (${config.weightLb} lb @ ${config.pitTempF}°F)`;
+  const header = `MEAT MASTER — ${cutLabel} (${config.weightLb} lb @ ${config.pitTempF}°F)`;
   const lines = [header];
 
   if (timeline.pastWarning) {
@@ -305,18 +305,18 @@ export function generateCookIcs(cook: ActiveCook, prediction: CookPrediction): s
     : `${cook.config.restMinutes} min`;
   const summaryPull = `PULL FROM PIT: ${cutLabel} (${cook.config.targetPullTempF}°F)`;
   const descPull =
-    `Smoker9000 Alert\\nCut: ${cutLabel} (${cook.config.weightLb} lb)\\n` +
+    `Meat Master Alert\\nCut: ${cutLabel} (${cook.config.weightLb} lb)\\n` +
     `Target Pull Temp: ${cook.config.targetPullTempF}°F (Est Final: ${Math.round(prediction.estimatedPeakTempF)}°F)\\n` +
     `Rest Period: ${restSearLabel} -> Ready to Serve ~${formatClockTime(prediction.projectedCompletionAt)}`;
 
   const summaryServe = `READY TO SERVE: ${cutLabel}`;
   const descServe =
-    `Smoker9000 Completion\\n${searOn ? `Rest (${cook.config.restMinutes} min) + Reverse Sear (${searMinutes} min)` : `Rest complete (${cook.config.restMinutes} min)`}. Time to slice & serve!`;
+    `Meat Master Completion\\n${searOn ? `Rest (${cook.config.restMinutes} min) + Reverse Sear (${searMinutes} min)` : `Rest complete (${cook.config.restMinutes} min)`}. Time to slice & serve!`;
 
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Smoker9000//Pitmaster Telemetry//EN',
+    'PRODID:-//Meat Master//Pitmaster Telemetry//EN',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     'BEGIN:VEVENT',
@@ -362,7 +362,7 @@ export function downloadCookIcs(cook: ActiveCook, prediction: CookPrediction): v
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `smoker9000-${cook.config.cut}.ics`;
+  a.download = `meat-master-${cook.config.cut}.ics`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -389,8 +389,8 @@ export function buildGoogleCalendarUrl(
     : `${cook.config.restMinutes} min`;
   const details =
     kind === 'pull'
-      ? `Smoker9000 Telemetry\nCut: ${cutLabel} (${cook.config.weightLb} lb)\nTarget Pull: ${cook.config.targetPullTempF}°F\nCarryover Est: +${prediction.carryoverEstimateF.toFixed(1)}°F\nRest: ${restSearText} (Serve ~${formatClockTime(prediction.projectedCompletionAt)})`
-      : `Smoker9000 Telemetry\n${cutLabel} (${cook.config.weightLb} lb) ready after ${restSearText}. Ready to slice & serve!`;
+      ? `Meat Master Telemetry\nCut: ${cutLabel} (${cook.config.weightLb} lb)\nTarget Pull: ${cook.config.targetPullTempF}°F\nCarryover Est: +${prediction.carryoverEstimateF.toFixed(1)}°F\nRest: ${restSearText} (Serve ~${formatClockTime(prediction.projectedCompletionAt)})`
+      : `Meat Master Telemetry\n${cutLabel} (${cook.config.weightLb} lb) ready after ${restSearText}. Ready to slice & serve!`;
 
   const params = new URLSearchParams({
     action: 'TEMPLATE',
@@ -419,7 +419,7 @@ export async function shareOrCopyCookReminder(
   if (typeof navigator !== 'undefined' && navigator.share) {
     try {
       await navigator.share({
-        title: `Smoker9000: ${cutLabel}`,
+        title: `Meat Master: ${cutLabel}`,
         text,
       });
       return 'shared';
