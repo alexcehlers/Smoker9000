@@ -9,6 +9,7 @@ import type { ActiveCook, CookPrediction } from '../types';
 interface TelemetryChartProps {
   cook: ActiveCook;
   prediction: CookPrediction;
+  headerRight?: React.ReactNode;
 }
 
 function formatAxisTime(ms: number): string {
@@ -18,7 +19,7 @@ function formatAxisTime(ms: number): string {
   });
 }
 
-export const TelemetryChart: React.FC<TelemetryChartProps> = ({ cook, prediction }) => {
+export const TelemetryChart: React.FC<TelemetryChartProps> = ({ cook, prediction, headerRight }) => {
   const [selectedPoint, setSelectedPoint] = useState<{
     label: string;
     tempF: number;
@@ -225,9 +226,12 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ cook, prediction
           )}
         </div>
 
-        <span className="micro-label" style={{ color: '#9CA3AF', fontSize: 10 }}>
-          {prediction.modelDeltaLabel}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
+          <span className="micro-label" style={{ color: '#9CA3AF', fontSize: 10 }}>
+            {prediction.modelDeltaLabel}
+          </span>
+          {headerRight}
+        </div>
       </div>
 
       <div

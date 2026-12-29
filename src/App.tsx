@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { Flame } from 'lucide-react';
 import { ActiveCookDashboard } from './components/ActiveCookDashboard';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { CookConfigScreen } from './components/CookConfigScreen';
@@ -13,6 +12,7 @@ import {
   loadArchiveSync,
   loadCalibration,
   loadCalibrationSync,
+  loadLastEnvironment,
   loadSyncMeta,
   saveActiveCook,
   saveArchive,
@@ -485,7 +485,12 @@ export const App: React.FC = () => {
     );
   };
 
-  const latestEnvironment = archive[0]?.config.environment ?? DEFAULT_ENV;
+  const savedEnv = loadLastEnvironment();
+  const archiveEnv = archive[0]?.config.environment;
+  const latestEnvironment =
+    savedEnv && (!archiveEnv || (savedEnv.syncedAt ?? 0) >= (archiveEnv.syncedAt ?? 0))
+      ? savedEnv
+      : archiveEnv ?? savedEnv ?? DEFAULT_ENV;
 
   return (
     <div className="app-shell">
@@ -503,7 +508,6 @@ export const App: React.FC = () => {
         ) : activeCook ? (
           <ActiveCookDashboard
             cook={activeCook}
-            archive={archive}
             cloudConnected={Boolean(authUser)}
             cloudSyncing={cloudSyncing}
             onOpenCloudSync={() => setCloudModalOpen(true)}
@@ -520,8 +524,6 @@ export const App: React.FC = () => {
             onUpdateActiveConfig={handleUpdateActiveConfig}
             onFinishCook={handleFinishCook}
             onCancelCook={handleCancelCook}
-            onUpdateArchiveNotes={handleUpdateArchiveNotes}
-            onDeleteArchiveCook={handleDeleteArchiveCook}
           />
         ) : (
           <IdleDashboard
@@ -536,25 +538,28 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {/* Floating Toast Notification */}
+      {/* Floating Toast Notification (top safe-area edge so it never covers chart curves) */}
       {toast && (
         <div
           role="status"
           style={{
             position: 'fixed',
-            bottom: 'calc(76px + env(safe-area-inset-bottom, 0px))',
+            top: 'calc(12px + env(safe-area-inset-top, 0px))',
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 80,
+            maxWidth: 'calc(100vw - 32px)',
             backgroundColor: toast.tone === 'ok' ? '#1B3B2B' : '#3F1D1D',
             border: toast.tone === 'ok' ? '1px solid #34D399' : '1px solid #F87171',
             color: toast.tone === 'ok' ? '#34D399' : '#FCA5A5',
             borderRadius: 999,
-            padding: '8px 16px',
+            padding: '7px 14px',
             fontSize: 12,
             fontWeight: 700,
             letterSpacing: '0.03em',
             whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
             boxShadow: '0 8px 24px rgba(0, 0, 0, 0.6)',
             pointerEvents: 'none',
           }}
@@ -562,36 +567,6 @@ export const App: React.FC = () => {
           {toast.text}
         </div>
       )}
-
-      {/* Bottom Tab Bar */}
-      <nav className="bottom-nav" aria-label="Primary navigation">
-        <button
-          type="button"
-          onClick={() => setScreen('dashboard')}
-          style={{
-            width: '100%',
-            background: 'transparent',
-            border: 'none',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 4,
-            cursor: 'pointer',
-            color: screen === 'dashboard' ? '#FF5500' : '#9CA3AF',
-            padding: 0,
-          }}
-        >
-          <Flame
-            size={20}
-            color={screen === 'dashboard' ? '#FF5500' : '#9CA3AF'}
-            fill={activeCook && screen === 'dashboard' ? '#FF5500' : 'none'}
-          />
-          <span className="micro-label" style={{ fontSize: 10 }}>
-            Dashboard
-          </span>
-        </button>
-      </nav>
 
       <CloudSyncModal
         isOpen={cloudModalOpen}

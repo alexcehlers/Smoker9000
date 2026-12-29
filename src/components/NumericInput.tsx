@@ -12,6 +12,8 @@ interface NumericInputProps {
   suffix?: string;
   ariaLabel?: string;
   showSteppers?: boolean;
+  stepperDeltas?: number[];
+  stepperUnit?: string;
   style?: React.CSSProperties;
 }
 
@@ -26,6 +28,8 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   suffix,
   ariaLabel,
   showSteppers = false,
+  stepperDeltas,
+  stepperUnit,
   style,
 }) => {
   const [focused, setFocused] = useState(false);
@@ -142,8 +146,50 @@ export const NumericInput: React.FC<NumericInputProps> = ({
     </div>
   );
 
-  if (!showSteppers) {
+  if (!showSteppers && (!stepperDeltas || stepperDeltas.length === 0)) {
     return inputEl;
+  }
+
+  // When stepperDeltas is provided, hide inline -/+ buttons and render one compact button row
+  if (stepperDeltas && stepperDeltas.length > 0) {
+    const unit = stepperUnit ?? (suffix && suffix.includes('°') ? '°' : '');
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {inputEl}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: `repeat(${stepperDeltas.length}, minmax(0, 1fr))`,
+            gap: 6,
+          }}
+        >
+          {stepperDeltas.map((delta) => (
+            <button
+              key={delta}
+              type="button"
+              onClick={() => adjustStep(delta)}
+              aria-label={
+                ariaLabel
+                  ? `${delta > 0 ? 'Increase' : 'Decrease'} ${ariaLabel} by ${Math.abs(delta)}${unit}`
+                  : `${delta > 0 ? '+' : ''}${delta}${unit}`
+              }
+              className="btn-press tabular-nums"
+              style={{
+                minHeight: 44,
+                backgroundColor: '#151515',
+                border: '1px solid #333333',
+                borderRadius: 11,
+                color: '#FFFFFF',
+                fontSize: 13,
+                fontWeight: 800,
+              }}
+            >
+              {delta > 0 ? `+${delta}${unit}` : `${delta}${unit}`}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -154,8 +200,8 @@ export const NumericInput: React.FC<NumericInputProps> = ({
         aria-label={ariaLabel ? `Decrease ${ariaLabel}` : 'Decrease value'}
         className="btn-press"
         style={{
-          width: 40,
-          height: 42,
+          width: 44,
+          height: 44,
           borderRadius: 12,
           backgroundColor: '#151515',
           border: '1px solid #333333',
@@ -175,8 +221,8 @@ export const NumericInput: React.FC<NumericInputProps> = ({
         aria-label={ariaLabel ? `Increase ${ariaLabel}` : 'Increase value'}
         className="btn-press"
         style={{
-          width: 40,
-          height: 42,
+          width: 44,
+          height: 44,
           borderRadius: 12,
           backgroundColor: '#151515',
           border: '1px solid #333333',

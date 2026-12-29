@@ -1,4 +1,10 @@
-import type { ActiveCook, ArchivedCook, CookPreset, SmokerCalibration } from './types';
+import type {
+  ActiveCook,
+  ArchivedCook,
+  CookPreset,
+  EnvironmentConditions,
+  SmokerCalibration,
+} from './types';
 
 const DB_NAME = 'smoker9000-db';
 const DB_VERSION = 1;
@@ -173,6 +179,38 @@ export interface CloudSyncMeta {
 }
 
 const LS_SYNC_KEY = 'smoker9000:sync_meta';
+const LS_LAST_ENV_KEY = 'smoker9000:last_env';
+
+export function loadLastEnvironment(): EnvironmentConditions | null {
+  const stored = lsGet<Partial<EnvironmentConditions>>(LS_LAST_ENV_KEY);
+  if (
+    !stored ||
+    typeof stored.altitudeFt !== 'number' ||
+    !Number.isFinite(stored.altitudeFt) ||
+    typeof stored.humidityPct !== 'number' ||
+    !Number.isFinite(stored.humidityPct) ||
+    typeof stored.windMph !== 'number' ||
+    !Number.isFinite(stored.windMph) ||
+    typeof stored.ambientTempF !== 'number' ||
+    !Number.isFinite(stored.ambientTempF)
+  ) {
+    return null;
+  }
+  return {
+    altitudeFt: Math.max(0, Math.round(stored.altitudeFt)),
+    humidityPct: Math.min(100, Math.max(1, Math.round(stored.humidityPct))),
+    windMph: Math.max(0, Math.round(stored.windMph * 10) / 10),
+    ambientTempF: Math.round(stored.ambientTempF),
+    ...(typeof stored.syncedAt === 'number' && Number.isFinite(stored.syncedAt)
+      ? { syncedAt: stored.syncedAt }
+      : {}),
+    ...(typeof stored.locationLabel === 'string' ? { locationLabel: stored.locationLabel } : {}),
+  };
+}
+
+export function saveLastEnvironment(env: EnvironmentConditions): void {
+  lsSet(LS_LAST_ENV_KEY, env);
+}
 
 export function loadSyncMeta(): CloudSyncMeta {
   const stored = lsGet<Partial<CloudSyncMeta>>(LS_SYNC_KEY);

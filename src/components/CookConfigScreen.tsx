@@ -31,8 +31,10 @@ import {
   estimateCutThicknessIn,
   getAttributeOptionsForCut,
   getDonenessTargetFinalF,
+  hasTreatmentAttribute,
   isNonCollagenBeefCut,
   previewConfigPrediction,
+  resolveEffectiveSurfacePrep,
   resolveReverseSear,
 } from '../thermodynamics';
 import type {
@@ -47,7 +49,7 @@ import type {
   SurfacePrep,
   WrapStrategy,
 } from '../types';
-import { syncLiveEnvironment } from '../weather';
+import { formatRelativeSyncTime, syncLiveEnvironment } from '../weather';
 import { CalibrationModal } from './CalibrationModal';
 import { NumericInput } from './NumericInput';
 
@@ -164,8 +166,14 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
   );
   const activeThicknessIn = config.thicknessIn ?? estimatedThicknessIn;
   const activeStartTempF = config.startTempF ?? config.startingTempF;
-  const activeSurfacePrep: SurfacePrep = config.surfacePrep ?? 'none';
+  const showsTreatmentAttr = hasTreatmentAttribute(config.cut);
+  const activeSurfacePrep: SurfacePrep = resolveEffectiveSurfacePrep(config);
   const activeArchetype = CUT_PROFILES[config.cut].archetype;
+  const isCollagenCut = CUT_PROFILES[config.cut].isCollagenHeavy;
+  const lastSyncLabel = useMemo(
+    () => formatRelativeSyncTime(config.environment.syncedAt),
+    [config.environment.syncedAt]
+  );
 
   const nonCollagenBeef = isNonCollagenBeefCut(config.cut);
   const resolvedSear = useMemo(() => resolveReverseSear(config), [config]);
@@ -200,6 +208,9 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
       category,
       cut: nextCut,
       attribute: defaultAttr,
+      surfacePrep: hasTreatmentAttribute(nextCut)
+        ? resolveEffectiveSurfacePrep({ cut: nextCut, attribute: defaultAttr })
+        : 'none',
       wrapStrategy: profile.defaultWrap,
       weightLb: profile.defaultWeightLb,
       pitTempF: profile.defaultPitTempF,
@@ -235,6 +246,9 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
         ...prev,
         cut,
         attribute: nextAttribute,
+        surfacePrep: hasTreatmentAttribute(cut)
+          ? resolveEffectiveSurfacePrep({ cut, attribute: nextAttribute })
+          : prev.surfacePrep ?? 'none',
         wrapStrategy: profile.defaultWrap,
         weightLb: profile.defaultWeightLb,
         pitTempF: profile.defaultPitTempF,
@@ -683,9 +697,10 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
                 : { display: 'flex', flexWrap: 'wrap', gap: 7 }
             }
           >
-            {CUTS_BY_CATEGORY[config.category].map((cutId) => {
+            {CUTS_BY_CATEGORY[config.category].map((cutId, idx, list) => {
               const active = config.cut === cutId;
-              const isGrid = CUTS_BY_CATEGORY[config.category].length > 3;
+              const isGrid = list.length > 3;
+              const isOrphanLast = isGrid && list.length % 2 === 1 && idx === list.length - 1;
               return (
                 <button
                   key={cutId}
@@ -694,6 +709,7 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
                   className="btn-press"
                   style={{
                     flex: isGrid ? undefined : '1 1 auto',
+                    gridColumn: isOrphanLast ? '1 / -1' : undefined,
                     minHeight: 44,
                     backgroundColor: active ? '#FF5500' : '#151515',
                     border: active ? '1px solid #FF5500' : '1px solid #2E2E2E',
@@ -735,7 +751,18 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
               <button
                 key={opt.value}
                 type="button"
-                onClick={() => setConfig((p) => ({ ...p, attribute: opt.value as CutAttribute }))}
+                onClick={() =>
+                  setConfig((p) => {
+                    const nextAttr = opt.value as CutAttribute;
+                    return {
+                      ...p,
+                      attribute: nextAttr,
+                      ...(hasTreatmentAttribute(p.cut)
+                        ? { surfacePrep: resolveEffectiveSurfacePrep({ cut: p.cut, attribute: nextAttr }) }
+                        : {}),
+                    };
+                  })
+                }
                 className="btn-press"
                 style={{
                   flex: isGrid ? undefined : '1 1 auto',
@@ -920,7 +947,7 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
             )}
           </div>
         </section>
-      ) : (
+      ) : isCollagenCut ? (
         <section className="tactical-card" style={{ padding: 14 }}>
           <div className="micro-label" style={{ color: '#9CA3AF', marginBottom: 10 }}>
             4. WRAP STRATEGY
@@ -952,7 +979,7 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
             })}
           </div>
         </section>
-      )}
+      ) : null}
 
       {/* 5. MASS & HEAT */}
       <section className="tactical-card" style={{ padding: 14 }}>
@@ -1299,46 +1326,48 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
               </div>
             </div>
 
-            <div>
-              <label
-                className="micro-label"
-                style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}
-              >
-                SURFACE PREP
-              </label>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
-                {(
-                  [
-                    { id: 'none', label: 'NONE' },
-                    { id: 'dry_brine', label: 'DRY BRINE' },
-                    { id: 'wet_brine', label: 'WET BRINE' },
-                  ] as const
-                ).map((prep) => {
-                  const active = activeSurfacePrep === prep.id;
-                  return (
-                    <button
-                      key={prep.id}
-                      type="button"
-                      onClick={() => setConfig((p) => ({ ...p, surfacePrep: prep.id }))}
-                      className="btn-press"
-                      style={{
-                        backgroundColor: active ? 'rgba(255, 85, 0, 0.16)' : '#151515',
-                        border: active ? '1.5px solid #FF5500' : '1px solid #2E2E2E',
-                        color: active ? '#FFFFFF' : '#9CA3AF',
-                        borderRadius: 12,
-                        minHeight: 44,
-                        padding: '8px 4px',
-                        fontSize: 11,
-                        fontWeight: 800,
-                        letterSpacing: '0.05em',
-                      }}
-                    >
-                      {prep.label}
-                    </button>
-                  );
-                })}
+            {!showsTreatmentAttr && (
+              <div>
+                <label
+                  className="micro-label"
+                  style={{ color: '#6B7280', fontSize: 10, display: 'block', marginBottom: 5 }}
+                >
+                  SURFACE PREP
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                  {(
+                    [
+                      { id: 'none', label: 'NONE' },
+                      { id: 'dry_brine', label: 'DRY BRINE' },
+                      { id: 'wet_brine', label: 'WET BRINE' },
+                    ] as const
+                  ).map((prep) => {
+                    const active = activeSurfacePrep === prep.id;
+                    return (
+                      <button
+                        key={prep.id}
+                        type="button"
+                        onClick={() => setConfig((p) => ({ ...p, surfacePrep: prep.id }))}
+                        className="btn-press"
+                        style={{
+                          backgroundColor: active ? 'rgba(255, 85, 0, 0.16)' : '#151515',
+                          border: active ? '1.5px solid #FF5500' : '1px solid #2E2E2E',
+                          color: active ? '#FFFFFF' : '#9CA3AF',
+                          borderRadius: 12,
+                          minHeight: 44,
+                          padding: '8px 4px',
+                          fontSize: 11,
+                          fontWeight: 800,
+                          letterSpacing: '0.05em',
+                        }}
+                      >
+                        {prep.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </section>
@@ -1358,33 +1387,50 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
             6. ENVIRONMENT
           </span>
 
-          <button
-            type="button"
-            onClick={handleSyncLive}
-            disabled={syncingEnv}
-            className="btn-press"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              backgroundColor: 'rgba(255, 85, 0, 0.14)',
-              border: '1px solid #FF5500',
-              color: '#FF5500',
-              borderRadius: 999,
-              padding: '7px 13px',
-              fontSize: 11,
-              fontWeight: 800,
-              letterSpacing: '0.08em',
-              opacity: syncingEnv ? 0.6 : 1,
-            }}
-          >
-            {syncingEnv ? (
-              <Loader2 size={13} className="animate-spin" />
-            ) : (
-              <MapPin size={13} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            {lastSyncLabel && (
+              <span
+                className="tabular-nums"
+                style={{
+                  fontSize: 10,
+                  fontWeight: 600,
+                  color: '#6B7280',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {lastSyncLabel}
+              </span>
             )}
-            {syncingEnv ? 'SYNCING...' : 'SYNC LIVE'}
-          </button>
+            <button
+              type="button"
+              onClick={handleSyncLive}
+              disabled={syncingEnv}
+              className="btn-press"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                backgroundColor: 'rgba(255, 85, 0, 0.14)',
+                border: '1px solid #FF5500',
+                color: '#FF5500',
+                borderRadius: 999,
+                padding: '7px 13px',
+                minHeight: 38,
+                fontSize: 11,
+                fontWeight: 800,
+                letterSpacing: '0.08em',
+                opacity: syncingEnv ? 0.6 : 1,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {syncingEnv ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <MapPin size={13} />
+              )}
+              {syncingEnv ? 'SYNCING...' : 'SYNC LIVE'}
+            </button>
+          </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
@@ -1516,24 +1562,8 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
               gap: 4,
             }}
           >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                flexWrap: 'wrap',
-              }}
-            >
-              <div className="micro-label" style={{ color: '#6B7280', fontSize: 10 }}>
-                BOIL {localBoilingPointF.toFixed(1)}°F &bull; AIR {previewPrediction.airDensityPct}%
-              </div>
-              <div className="tabular-nums" style={{ fontSize: 12, fontWeight: 700 }}>
-                EST {estHours.toFixed(1)}H &bull; PULL {formatClock(previewPrediction.projectedPullAt)} &bull; SERVE{' '}
-                <span style={{ color: '#34D399' }}>
-                  {formatClock(previewPrediction.projectedCompletionAt)}
-                </span>
-              </div>
+            <div className="micro-label" style={{ color: '#6B7280', fontSize: 10 }}>
+              BOIL {localBoilingPointF.toFixed(1)}°F &bull; AIR {previewPrediction.airDensityPct}%
             </div>
             {!nonCollagenBeef && previewPrediction.collagenTenderWindow && (
               <div
@@ -1580,7 +1610,7 @@ export const CookConfigScreen: React.FC<CookConfigScreenProps> = ({
       <div
         style={{
           position: 'sticky',
-          bottom: 'calc(66px + env(safe-area-inset-bottom, 0px))',
+          bottom: 'calc(10px + env(safe-area-inset-bottom, 0px))',
           zIndex: 25,
           backgroundColor: 'rgba(18, 18, 18, 0.94)',
           backdropFilter: 'blur(10px)',

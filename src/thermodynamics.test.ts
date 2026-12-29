@@ -12,12 +12,16 @@ import {
   estimateCarryoverF,
   estimateCutThicknessIn,
   getDonenessTargetFinalF,
+  getProbeQuickLabels,
+  hasTreatmentAttribute,
   isNonCollagenBeefCut,
   isStallActive,
   predictCook,
   previewConfigPrediction,
+  resolveEffectiveSurfacePrep,
   simulateWhatIfScenario,
 } from './thermodynamics';
+import { formatRelativeSyncTime } from './weather';
 import type { ActiveCook, CookConfig } from './types';
 
 function makeBaseConfig(overrides: Partial<CookConfig> = {}): CookConfig {
@@ -843,5 +847,48 @@ describe('thermodynamics engine', () => {
       startMs
     );
     expect(chuckWarn.boilingPointWarning).not.toBeNull();
+  });
+
+  it('unifies poultry treatment attributes with surfacePrep and scopes probe quick labels by category', () => {
+    expect(hasTreatmentAttribute('whole_turkey')).toBe(true);
+    expect(hasTreatmentAttribute('spatchcock')).toBe(true);
+    expect(hasTreatmentAttribute('whole_chicken')).toBe(true);
+    expect(hasTreatmentAttribute('full_packer')).toBe(false);
+    expect(hasTreatmentAttribute('rib_roast')).toBe(false);
+
+    // Poultry derives surfacePrep directly from treatment attribute (ignoring contradictory surfacePrep)
+    expect(
+      resolveEffectiveSurfacePrep({
+        cut: 'whole_turkey',
+        attribute: 'wet_brined',
+        surfacePrep: 'dry_brine',
+      })
+    ).toBe('wet_brine');
+    expect(
+      resolveEffectiveSurfacePrep({
+        cut: 'whole_chicken',
+        attribute: 'dry_rub',
+        surfacePrep: 'wet_brine',
+      })
+    ).toBe('dry_brine');
+    // Beef respects explicit surfacePrep
+    expect(
+      resolveEffectiveSurfacePrep({
+        cut: 'full_packer',
+        attribute: 'prime',
+        surfacePrep: 'dry_brine',
+      })
+    ).toBe('dry_brine');
+
+    expect(getProbeQuickLabels('beef')).toEqual(['Flat', 'Point', 'Center', 'End']);
+    expect(getProbeQuickLabels('pork')).toEqual(['Center', 'Bone']);
+    expect(getProbeQuickLabels('poultry')).toEqual(['Breast', 'Thigh']);
+
+    const nowMs = 1_700_000_000_000;
+    expect(formatRelativeSyncTime(undefined, nowMs)).toBeNull();
+    expect(formatRelativeSyncTime(nowMs - 20_000, nowMs)).toBe('Synced just now');
+    expect(formatRelativeSyncTime(nowMs - 15 * 60_000, nowMs)).toBe('Synced 15m ago');
+    expect(formatRelativeSyncTime(nowMs - 3 * 3_600_000, nowMs)).toBe('Synced 3h ago');
+    expect(formatRelativeSyncTime(nowMs - 72 * 3_600_000, nowMs)).toBe('Synced 3d ago');
   });
 });

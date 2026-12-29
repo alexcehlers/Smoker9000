@@ -30,6 +30,7 @@ import {
 } from '../reminders';
 import {
   CUT_PROFILES,
+  getProbeQuickLabels,
   isNonCollagenBeefCut,
   predictCook,
   resolveReverseSear,
@@ -38,18 +39,15 @@ import {
 } from '../thermodynamics';
 import type {
   ActiveCook,
-  ArchivedCook,
   ProbeTrackingMode,
   TelemetryLog,
   WrapStrategy,
 } from '../types';
-import { CookArchive } from './CookArchive';
 import { NumericInput } from './NumericInput';
 import { TelemetryChart } from './TelemetryChart';
 
 interface ActiveCookDashboardProps {
   cook: ActiveCook;
-  archive: ArchivedCook[];
   cloudConnected: boolean;
   cloudSyncing: boolean;
   onOpenCloudSync: () => void;
@@ -76,12 +74,9 @@ interface ActiveCookDashboardProps {
   }) => void;
   onFinishCook: (notes: string) => void;
   onCancelCook: () => void;
-  onUpdateArchiveNotes: (id: string, notes: string) => void;
-  onDeleteArchiveCook: (id: string) => void;
 }
 
 const PROBE_COLORS = ['#FFFFFF', '#38BDF8', '#FBBF24', '#C084FC'];
-const PROBE_QUICK_NAMES = ['Flat', 'Point', 'Breast', 'Thigh'];
 
 function formatNowHHMM(ms: number = Date.now()): string {
   const d = new Date(ms);
@@ -126,7 +121,6 @@ function formatClock(ms: number): string {
 
 export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
   cook,
-  archive,
   cloudConnected,
   cloudSyncing,
   onOpenCloudSync,
@@ -143,8 +137,6 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
   onUpdateActiveConfig,
   onFinishCook,
   onCancelCook,
-  onUpdateArchiveNotes,
-  onDeleteArchiveCook,
 }) => {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [selectedProbeId, setSelectedProbeId] = useState<string>(
@@ -172,6 +164,7 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
   const [finishNotes, setFinishNotes] = useState('');
   const [reminderNotice, setReminderNotice] = useState<string | null>(null);
   const [copiedTimeline, setCopiedTimeline] = useState(false);
+  const [calendarSheetOpen, setCalendarSheetOpen] = useState(false);
 
   // Local wall-clock manual phase override (Rest / Sear / Hold) persisted per cook ID
   type ManualPhaseKind = 'rest' | 'sear' | 'hold' | 'serve';
@@ -365,9 +358,18 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
     return prediction.currentStage === 'rest' ? 1 : 0;
   }, [manualPhase, railSteps, cutProfile.isCollagenHeavy, cook.config.category, cook.config.targetPullTempF, prediction.currentStage, prediction.currentTempF]);
 
-  const nextMilestone = railSteps[Math.min(activeStageIdx, railSteps.length - 1)];
+  const currentRailStep = railSteps[Math.min(activeStageIdx, railSteps.length - 1)];
+  const nextRailStep =
+    activeStageIdx < railSteps.length - 1 ? railSteps[activeStageIdx + 1] : null;
+  const nearPullTarget =
+    prediction.currentTempF >= cook.config.targetPullTempF - 15 ||
+    nowMs >= prediction.projectedPullAt;
   const pullTargetPhaseKind: ManualPhaseKind = cutProfile.isCollagenHeavy ? 'hold' : 'rest';
   const pullActionLabel = cutProfile.isCollagenHeavy ? 'START HOLD' : 'START REST';
+  const probeQuickLabels = useMemo(
+    () => getProbeQuickLabels(cook.config.category),
+    [cook.config.category]
+  );
 
   const handlePitSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -739,10 +741,17 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
                   </strong>
                 </>
               )
+            ) : nextRailStep ? (
+              <>
+                NEXT:{' '}
+                <strong style={{ color: '#FFFFFF' }}>{nextRailStep.label.toUpperCase()}</strong>{' '}
+                &middot;{' '}
+                <strong style={{ color: '#FF5500' }}>{formatClock(currentRailStep.etaMs)}</strong>
+              </>
             ) : (
               <>
-                ETA <strong style={{ color: '#FFFFFF' }}>{nextMilestone.label.toUpperCase()}</strong>:{' '}
-                <strong style={{ color: '#FF5500' }}>{formatClock(nextMilestone.etaMs)}</strong>
+                DONE &middot;{' '}
+                <strong style={{ color: '#34D399' }}>{formatClock(currentRailStep.etaMs)}</strong>
               </>
             )}
           </div>
@@ -754,13 +763,13 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
               className="btn-press"
               style={{
                 minHeight: 36,
-                backgroundColor: '#1B3B2B',
-                border: '1px solid #34D399',
+                backgroundColor: nearPullTarget ? '#1B3B2B' : 'transparent',
+                border: nearPullTarget ? '1px solid #34D399' : '1px solid #3A3A3A',
                 borderRadius: 999,
                 padding: '0 11px',
-                color: '#34D399',
+                color: nearPullTarget ? '#34D399' : '#9CA3AF',
                 fontSize: 10,
-                fontWeight: 800,
+                fontWeight: nearPullTarget ? 800 : 700,
                 letterSpacing: '0.06em',
                 whiteSpace: 'nowrap',
               }}
@@ -933,86 +942,15 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
           </div>
         </div>
 
-        {/* Reminders / Calendar Export Row */}
+        {/* Slim 2-Button Utility Row (pulls chart above the fold) */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(2, 1fr)',
+            gridTemplateColumns: '1fr 1fr',
             gap: 8,
-            paddingTop: 12,
+            paddingTop: 10,
           }}
         >
-          <button
-            type="button"
-            onClick={() => downloadCookIcs(cook, prediction)}
-            className="btn-press"
-            style={{
-              backgroundColor: '#151515',
-              border: '1px solid #2E2E2E',
-              borderRadius: 10,
-              minHeight: 44,
-              padding: '9px 8px',
-              color: '#E5E7EB',
-              fontSize: 11,
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
-          >
-            <Calendar size={14} color="#FF5500" />
-            APPLE .ICS
-          </button>
-
-          <a
-            href={buildGoogleCalendarUrl(cook, prediction, 'pull')}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn-press"
-            style={{
-              backgroundColor: '#151515',
-              border: '1px solid #2E2E2E',
-              borderRadius: 10,
-              minHeight: 44,
-              padding: '9px 8px',
-              color: '#E5E7EB',
-              fontSize: 11,
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-              textDecoration: 'none',
-            }}
-          >
-            <BellPlus size={14} color="#34D399" />
-            GOOGLE CAL
-          </a>
-
-          <button
-            type="button"
-            onClick={handleShareReminder}
-            className="btn-press"
-            style={{
-              backgroundColor: '#151515',
-              border: '1px solid #2E2E2E',
-              borderRadius: 10,
-              minHeight: 44,
-              padding: '9px 8px',
-              color: '#E5E7EB',
-              fontSize: 11,
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
-          >
-            <Share2 size={14} color="#9CA3AF" />
-            REMINDER
-          </button>
-
           <button
             type="button"
             onClick={handleCopyTimeline}
@@ -1022,7 +960,7 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
               border: copiedTimeline ? '1px solid #34D399' : '1px solid #2E2E2E',
               borderRadius: 10,
               minHeight: 44,
-              padding: '9px 8px',
+              padding: '0 10px',
               color: copiedTimeline ? '#34D399' : '#E5E7EB',
               fontSize: 11,
               fontWeight: 700,
@@ -1035,6 +973,29 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
             {copiedTimeline ? <Check size={14} /> : <Copy size={14} color="#FF5500" />}
             {copiedTimeline ? 'COPIED' : 'COPY TIMELINE'}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setCalendarSheetOpen(true)}
+            className="btn-press"
+            style={{
+              backgroundColor: '#151515',
+              border: '1px solid #2E2E2E',
+              borderRadius: 10,
+              minHeight: 44,
+              padding: '0 10px',
+              color: '#E5E7EB',
+              fontSize: 11,
+              fontWeight: 700,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+            }}
+          >
+            <Calendar size={14} color="#34D399" />
+            CALENDAR / REMIND
+          </button>
         </div>
 
         {reminderNotice && (
@@ -1044,104 +1005,82 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
         )}
       </section>
 
-      {/* Card 3: Multi-Probe Status, Pit Temp Control & Interactive Curve */}
-      <section className="tactical-card" style={{ padding: '14px 14px 12px' }}>
+      {/* Card 3: Multi-Probe Scroll Strip, Pit Temp Inline & Interactive Curve */}
+      <section className="tactical-card" style={{ padding: '12px 14px' }}>
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            flexWrap: 'wrap',
-            marginBottom: 10,
+            gap: 6,
+            flexWrap: 'nowrap',
+            overflowX: 'auto',
+            marginBottom: 8,
+            paddingBottom: 2,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            {cook.probes.map((probe, idx) => {
-              const latest = probeLatestTemp(probe.id);
-              const selected = selectedProbeId === probe.id;
-              const badgeColor = probe.isPrimary ? '#FFFFFF' : PROBE_COLORS[idx % PROBE_COLORS.length];
-              return (
-                <button
-                  key={probe.id}
-                  type="button"
-                  onClick={() => setSelectedProbeId(probe.id)}
-                  style={{
-                    backgroundColor: selected ? '#262626' : '#151515',
-                    border: selected ? `1.5px solid ${badgeColor}` : '1px solid #2E2E2E',
-                    borderRadius: 999,
-                    padding: '5px 10px',
-                    color: '#FFFFFF',
-                    fontSize: 11,
-                    fontWeight: 700,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <span
-                    style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: 999,
-                      backgroundColor: badgeColor,
-                    }}
-                  />
-                  {probe.name}
-                  {latest !== null && <span style={{ color: '#34D399' }}>{latest}°</span>}
-                </button>
-              );
-            })}
-
-            {cook.probes.length < 4 && (
+          {cook.probes.map((probe, idx) => {
+            const latest = probeLatestTemp(probe.id);
+            const selected = selectedProbeId === probe.id;
+            const badgeColor = probe.isPrimary ? '#FFFFFF' : PROBE_COLORS[idx % PROBE_COLORS.length];
+            return (
               <button
+                key={probe.id}
                 type="button"
-                onClick={onAddProbe}
+                onClick={() => setSelectedProbeId(probe.id)}
                 style={{
-                  backgroundColor: '#151515',
-                  border: '1px dashed #3A3A3A',
+                  flexShrink: 0,
+                  backgroundColor: selected ? '#262626' : '#151515',
+                  border: selected ? `1.5px solid ${badgeColor}` : '1px solid #2E2E2E',
                   borderRadius: 999,
-                  padding: '5px 9px',
-                  color: '#9CA3AF',
+                  padding: '5px 10px',
+                  color: '#FFFFFF',
                   fontSize: 11,
                   fontWeight: 700,
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 3,
+                  gap: 5,
                   cursor: 'pointer',
+                  whiteSpace: 'nowrap',
                 }}
               >
-                <Plus size={12} />
-                PROBE
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: 999,
+                    backgroundColor: badgeColor,
+                  }}
+                />
+                {probe.name}
+                {latest !== null && <span style={{ color: '#34D399' }}>{latest}°</span>}
               </button>
-            )}
-          </div>
+            );
+          })}
 
-          <button
-            type="button"
-            onClick={() => {
-              setPitTempDraft(prediction.currentPitTempF);
-              setPitTimeDraft(formatNowHHMM());
-              setPitModalOpen(true);
-            }}
-            className="btn-press"
-            style={{
-              backgroundColor: 'rgba(255, 85, 0, 0.14)',
-              border: '1px solid #FF5500',
-              borderRadius: 999,
-              padding: '5px 11px',
-              color: '#FF5500',
-              fontSize: 11,
-              fontWeight: 800,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-            }}
-          >
-            <Thermometer size={12} />
-            PIT {prediction.currentPitTempF}°F
-          </button>
+          {cook.probes.length < 4 && (
+            <button
+              type="button"
+              onClick={onAddProbe}
+              style={{
+                flexShrink: 0,
+                backgroundColor: '#151515',
+                border: '1px dashed #3A3A3A',
+                borderRadius: 999,
+                padding: '5px 9px',
+                color: '#9CA3AF',
+                fontSize: 11,
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 3,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <Plus size={12} />
+              PROBE
+            </button>
+          )}
         </div>
 
         {cook.probes.length > 1 && (
@@ -1185,7 +1124,37 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
           </div>
         )}
 
-        <TelemetryChart cook={cook} prediction={prediction} />
+        <TelemetryChart
+          cook={cook}
+          prediction={prediction}
+          headerRight={
+            <button
+              type="button"
+              onClick={() => {
+                setPitTempDraft(prediction.currentPitTempF);
+                setPitTimeDraft(formatNowHHMM());
+                setPitModalOpen(true);
+              }}
+              className="btn-press"
+              style={{
+                backgroundColor: 'rgba(255, 85, 0, 0.14)',
+                border: '1px solid #FF5500',
+                borderRadius: 999,
+                padding: '3px 9px',
+                color: '#FF5500',
+                fontSize: 10,
+                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <Thermometer size={11} />
+              PIT {prediction.currentPitTempF}°F
+            </button>
+          }
+        />
       </section>
 
       {/* Collapsible What-If ETA Solver (100% pure preview until Apply to Cook) */}
@@ -1454,35 +1423,11 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
             max={260}
             step={1}
             showSteppers
+            stepperDeltas={[-5, -1, 1, 5]}
             suffix="°F"
             ariaLabel="Probe temperature in Fahrenheit"
             onChange={setTempDraft}
           />
-
-          {/* Tactile greasy-hand 1-thumb quick steppers */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
-            {[-1, 1, 5].map((delta) => (
-              <button
-                key={delta}
-                type="button"
-                onClick={() =>
-                  setTempDraft((prev) => Math.max(25, Math.min(260, Math.round((prev + delta) * 10) / 10)))
-                }
-                className="btn-press tabular-nums"
-                style={{
-                  minHeight: 44,
-                  backgroundColor: '#151515',
-                  border: '1px solid #333333',
-                  borderRadius: 11,
-                  color: '#FFFFFF',
-                  fontSize: 14,
-                  fontWeight: 800,
-                }}
-              >
-                {delta > 0 ? `+${delta}°` : `${delta}°`}
-              </button>
-            ))}
-          </div>
 
           {/* 1-Tap Log Temp + Pit/Wrap Event Bundler */}
           <button
@@ -1722,12 +1667,112 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
         )}
       </section>
 
-      {/* Recent Archive below the fold */}
-      <CookArchive
-        archive={archive}
-        onUpdateNotes={onUpdateArchiveNotes}
-        onDeleteCook={onDeleteArchiveCook}
-      />
+      {/* Calendar / Remind Action Sheet */}
+      {calendarSheetOpen && (
+        <ModalBackdrop onClose={() => setCalendarSheetOpen(false)}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span className="font-display" style={{ fontSize: 21, fontWeight: 800 }}>
+                CALENDAR &amp; REMINDERS
+              </span>
+              <button
+                type="button"
+                onClick={() => setCalendarSheetOpen(false)}
+                aria-label="Close calendar sheet"
+                style={{
+                  background: '#262626',
+                  border: '1px solid #333',
+                  borderRadius: 10,
+                  width: 36,
+                  height: 36,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#D1D5DB',
+                  cursor: 'pointer',
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                downloadCookIcs(cook, prediction);
+                setCalendarSheetOpen(false);
+              }}
+              className="btn-press"
+              style={{
+                width: '100%',
+                minHeight: 48,
+                backgroundColor: '#151515',
+                border: '1px solid #2E2E2E',
+                borderRadius: 12,
+                color: '#FFFFFF',
+                fontSize: 13,
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+              }}
+            >
+              <Calendar size={16} color="#FF5500" />
+              Download Apple .ICS Alert
+            </button>
+            <a
+              href={buildGoogleCalendarUrl(cook, prediction, 'pull')}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setCalendarSheetOpen(false)}
+              className="btn-press"
+              style={{
+                width: '100%',
+                minHeight: 48,
+                backgroundColor: '#151515',
+                border: '1px solid #2E2E2E',
+                borderRadius: 12,
+                color: '#FFFFFF',
+                fontSize: 13,
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                textDecoration: 'none',
+              }}
+            >
+              <BellPlus size={16} color="#34D399" />
+              Add Pull Time to Google Calendar
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                void handleShareReminder();
+                setCalendarSheetOpen(false);
+              }}
+              className="btn-press"
+              style={{
+                width: '100%',
+                minHeight: 48,
+                backgroundColor: '#151515',
+                border: '1px solid #2E2E2E',
+                borderRadius: 12,
+                color: '#FFFFFF',
+                fontSize: 13,
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+              }}
+            >
+              <Share2 size={16} color="#9CA3AF" />
+              Share / Copy Reminder
+            </button>
+          </div>
+        </ModalBackdrop>
+      )}
 
       {/* Manage / Edit / Cancel Active Cook Modal */}
       {manageModalOpen && (
@@ -1871,7 +1916,7 @@ export const ActiveCookDashboard: React.FC<ActiveCookDashboardProps> = ({
                     )}
                   </div>
                   <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                    {PROBE_QUICK_NAMES.map((qName) => (
+                    {probeQuickLabels.map((qName) => (
                       <button
                         key={qName}
                         type="button"

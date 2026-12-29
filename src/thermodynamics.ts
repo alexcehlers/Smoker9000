@@ -451,6 +451,40 @@ export function isNonCollagenBeefCut(cut: MeatCut): boolean {
   return profile.category === 'beef' && !profile.isCollagenHeavy;
 }
 
+/**
+ * Returns true when the cut already exposes wet_brined / dry_rub treatment toggles
+ * in section 3, making surfacePrep derived rather than independently edited.
+ */
+export function hasTreatmentAttribute(cut: MeatCut): boolean {
+  const options = getAttributeOptionsForCut(cut).options;
+  return options.some((opt) => opt.value === 'wet_brined') && options.some((opt) => opt.value === 'dry_rub');
+}
+
+/**
+ * Single source of truth for effective surface prep (prevents contradictory
+ * poultry treatment vs surfacePrep values).
+ */
+export function resolveEffectiveSurfacePrep(
+  config: Pick<CookConfig, 'cut' | 'attribute' | 'surfacePrep'>
+): SurfacePrep {
+  if (hasTreatmentAttribute(config.cut)) {
+    if (config.attribute === 'wet_brined') return 'wet_brine';
+    if (config.attribute === 'dry_rub') return 'dry_brine';
+  }
+  return config.surfacePrep ?? 'none';
+}
+
+export function getProbeQuickLabels(category: MeatCategory): string[] {
+  switch (category) {
+    case 'beef':
+      return ['Flat', 'Point', 'Center', 'End'];
+    case 'pork':
+      return ['Center', 'Bone'];
+    case 'poultry':
+      return ['Breast', 'Thigh'];
+  }
+}
+
 export function getDonenessTargetFinalF(cut: MeatCut, doneness?: BeefDoneness): number {
   const d = doneness ?? 'medium_rare';
   if (cut === 'beef_tenderloin' && d === 'medium_rare') {
@@ -826,7 +860,12 @@ function computeStepDeltaTempF(params: {
   const { meatTempF, pitTempF, config, calibration, isWrapped, activeWrap, stageMultiplier } = params;
   const profile = CUT_PROFILES[config.cut];
   const attrMod = ATTRIBUTE_MODIFIERS[config.attribute] ?? { diffusivity: 1, moistureStall: 1 };
-  const prepMod = SURFACE_PREP_MODIFIERS[config.surfacePrep ?? 'none'] ?? SURFACE_PREP_MODIFIERS.none;
+  const effectivePrep = resolveEffectiveSurfacePrep(config);
+  const rawPrepMod = SURFACE_PREP_MODIFIERS[effectivePrep] ?? SURFACE_PREP_MODIFIERS.none;
+  // When treatment attribute already models brine diffusivity/stall (poultry), avoid double-counting
+  const prepMod = hasTreatmentAttribute(config.cut)
+    ? { diffusivity: 1.0, earlyEvap: rawPrepMod.earlyEvap, stallEvap: 1.0 }
+    : rawPrepMod;
 
   const effectivePitF = pitTempF + (calibration.pitOffsetF || 0);
   const thermalGradient = Math.max(0, effectivePitF - meatTempF);

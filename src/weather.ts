@@ -1,3 +1,4 @@
+import { saveLastEnvironment } from './storage';
 import type { EnvironmentConditions } from './types';
 
 interface OpenMeteoResponse {
@@ -64,7 +65,7 @@ export async function syncLiveEnvironment(): Promise<EnvironmentConditions> {
   const windMph = Math.round((data.current?.wind_speed_10m ?? 5) * 10) / 10;
   const ambientTempF = Math.round(data.current?.temperature_2m ?? 70);
 
-  return {
+  const synced: EnvironmentConditions = {
     altitudeFt,
     humidityPct: Math.min(100, Math.max(1, humidityPct)),
     windMph: Math.max(0, windMph),
@@ -72,4 +73,20 @@ export async function syncLiveEnvironment(): Promise<EnvironmentConditions> {
     syncedAt: Date.now(),
     locationLabel: `${lat.toFixed(2)}, ${lon.toFixed(2)}`,
   };
+  saveLastEnvironment(synced);
+  return synced;
+}
+
+export function formatRelativeSyncTime(syncedAt?: number, nowMs: number = Date.now()): string | null {
+  if (typeof syncedAt !== 'number' || !Number.isFinite(syncedAt) || syncedAt <= 0) {
+    return null;
+  }
+  const diffSec = Math.max(0, Math.floor((nowMs - syncedAt) / 1000));
+  if (diffSec < 60) return 'Synced just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Synced ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 48) return `Synced ${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `Synced ${diffDays}d ago`;
 }

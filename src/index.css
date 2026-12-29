@@ -56,7 +56,7 @@ body {
   flex-direction: column;
   position: relative;
   padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
 }
 
 .tactical-card {
@@ -123,19 +123,4 @@ input[type='number'] {
 
 .btn-press:active {
   transform: scale(0.98);
-}
-
-.bottom-nav {
-  position: fixed;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 100%;
-  max-width: 430px;
-  background-color: rgba(18, 18, 18, 0.94);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border-top: 1px solid #2E2E2E;
-  padding: 10px 20px calc(10px + env(safe-area-inset-bottom, 0px));
-  z-index: 40;
 }

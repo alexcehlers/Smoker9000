@@ -175,6 +175,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                   integer
                   allowNegative
                   showSteppers
+                  stepperDeltas={[-5, -1, 1, 5]}
                   suffix="°F"
                   ariaLabel="Pit offset in Fahrenheit"
                   onChange={(val) =>
@@ -184,32 +185,6 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                     })
                   }
                 />
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 6 }}>
-                  {[-1, 1, 5].map((delta) => (
-                    <button
-                      key={delta}
-                      type="button"
-                      onClick={() =>
-                        onSaveCalibration({
-                          ...calibration,
-                          pitOffsetF: Math.max(-50, Math.min(50, calibration.pitOffsetF + delta)),
-                        })
-                      }
-                      className="btn-press tabular-nums"
-                      style={{
-                        minHeight: 44,
-                        backgroundColor: '#1B1B1B',
-                        border: '1px solid #333333',
-                        borderRadius: 10,
-                        color: '#E5E7EB',
-                        fontSize: 13,
-                        fontWeight: 800,
-                      }}
-                    >
-                      {delta > 0 ? `+${delta}°` : `${delta}°`}
-                    </button>
-                  ))}
-                </div>
               </div>
               <div>
                 <label className="micro-label" style={{ color: '#9CA3AF', display: 'block', marginBottom: 4 }}>
@@ -326,7 +301,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
               <input
                 type="text"
                 className="tactical-input"
-                placeholder="Preset name (e.g. Weekend Brisket)"
+                placeholder="e.g. Weekend Brisket"
                 value={presetName}
                 onChange={(e) => setPresetName(e.target.value)}
                 style={{ fontSize: 13, padding: '8px 10px' }}
